@@ -132,11 +132,14 @@ The app rail runs down the left edge of the window, beside the sidebar. Each ite
 | **Monitor** | Opens the [Agent Monitor](agent-monitor.md#agent-monitor). |
 | **Graph** | Opens the [Knowledge Graph](knowledge-graph.md#knowledge-graph). |
 | **Usage** | Opens [Usage Stats](agent-monitor.md#usage-stats-dashboard). |
+| **Board** | Starts the Board Setup Agent in a new [Command Terminal](command-terminal.md), ready to plan board columns for the open project. |
 | **Update** | Opens the Updates page: the update status, Restart to update or Check for updates, and the release notes. Always there; its cloud shows the status, and turns blue once an update is ready. |
 | **News** | Opens [Announcements](#announcements). Its badge counts the ones you have not read. |
 | **Settings** | Opens [Settings](settings.md). |
 
 Monitor, Graph, Usage and News each open as a page beside the rail, so the rail stays in reach, and the item of the page that is showing is lit. A page you moved to a window of its own leaves the rail on Projects, and its item brings that window to the front. The title bar keeps one control, the [Command Terminal](command-terminal.md) button.
+
+Choose **Board** after opening a project to start the Board Setup Agent. It can inspect registered projects and their columns, propose a flow, and apply approved changes with Kangentic's board tools. To include a project that is not registered yet, add its existing folder from the sidebar first; the agent does not create folders or repositories.
 
 ## Sidebar
 
