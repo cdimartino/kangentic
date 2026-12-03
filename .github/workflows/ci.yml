@@ -206,7 +206,14 @@ jobs:
     name: Lint, Typecheck, Build
     needs: [tested-tree]
     if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(
+      (vars.KANGENTIC_CI_POOL == 'homelab'
+        && github.actor == 'cdimartino'
+        && github.triggering_actor == 'cdimartino'
+        && contains(fromJSON('["push","pull_request","workflow_dispatch"]'), github.event_name)
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))
+      && '["self-hosted","Linux","X64","homelab-linux-x64"]'
+      || '["ubuntu-24.04"]') }}
     timeout-minutes: 15
     steps:
       - name: Check out repository
