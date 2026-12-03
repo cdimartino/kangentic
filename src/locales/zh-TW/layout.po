@@ -77,6 +77,16 @@ msgstr "應用程式功能"
 msgid "Back to the board"
 msgstr "返回看板"
 
+#: src/renderer/components/layout/AppRail.tsx
+msgctxt "app rail item: one word, at most 9 letters or 5 CJK characters"
+msgid "Board"
+msgstr ""
+
+#: src/renderer/components/layout/AppLayout.tsx
+#: src/renderer/components/layout/AppRail.tsx
+msgid "Board Setup Agent"
+msgstr ""
+
 #: src/renderer/components/layout/WelcomeScreen.tsx
 msgid "Check again for git and agent CLIs"
 msgstr "重新檢查 git 與代理 CLI"
@@ -125,6 +135,10 @@ msgstr "複製訊息"
 #: src/renderer/components/layout/WelcomeScreen.tsx
 msgid "Core"
 msgstr "核心"
+
+#: src/renderer/components/layout/AppLayout.tsx
+msgid "Couldn't start Board Setup Agent"
+msgstr ""
 
 #: src/renderer/components/layout/ToastItem.tsx
 msgid "Dismiss"
@@ -288,6 +302,10 @@ msgstr "未登入"
 #: src/renderer/components/layout/WelcomeScreen.tsx
 msgid "Open a project"
 msgstr "開啟專案"
+
+#: src/renderer/components/layout/AppRail.tsx
+msgid "Open a project to set up its board"
+msgstr ""
 
 #: src/renderer/components/layout/AppRail.tsx
 #, fuzzy
