@@ -314,11 +314,12 @@ export function removalPathClassOf(worktreePath: string, failedPath: unknown): R
 const worktreeRemovalReporter = createChokepointReporter('worktree_removal');
 
 /**
- * The Done move's own removal and its scheduled retries but the last. A
- * failure of any leaves a folder a later step or the startup retry removes, so
- * no user sees it. The last step (`done_retry_final`) is left out on purpose.
+ * The callers whose no-holder folder refusal is counted: the Done move's own
+ * removal, its scheduled retries but the last, and the cold open's retry. A
+ * failure of any leaves a folder a later step or the next launch removes, so no
+ * user sees it. The last step (`done_retry_final`) is left out on purpose.
  */
-const DONE_MOVE_OWN_REMOVAL_CALLERS: ReadonlySet<WorktreeRemovalCaller> = new Set<WorktreeRemovalCaller>(['done_fallback', 'done_retry_delayed']);
+const NO_HOLDER_COUNTED_CALLERS: ReadonlySet<WorktreeRemovalCaller> = new Set<WorktreeRemovalCaller>(['done_fallback', 'done_retry_delayed', 'startup_retry']);
 
 /** Send a failed removal to Aptabase as a count, in place of a Sentry report. */
 function countWorktreeRemovalFailure(
@@ -341,9 +342,9 @@ function countWorktreeRemovalFailure(
 
 /**
  * The worktree folder itself, or a folder inside it that its `rmdir` could not
- * remove. Either is a working directory or a file manager open there, which no
- * probe sees. A held file (`unlink`), `.git` and `node_modules` name a part to
- * look at, so they are not this shape.
+ * remove (`other` with `rmdir`). Either is a working directory or a file manager
+ * open there, which no probe sees. A held file (`unlink`), `.git` and
+ * `node_modules` name a part to look at, so they are not this shape.
  */
 function isUnexplainedFolderRefusal(attempt: GitRemovalAttempt): boolean {
   return attempt.pathClass === 'root' || (attempt.pathClass === 'other' && attempt.syscall === 'rmdir');
@@ -356,7 +357,7 @@ function isUnexplainedFolderRefusal(attempt: GitRemovalAttempt): boolean {
  * a link refused it, the caller, and where and in which syscall the manual
  * removal last failed. Never a holder's command line or the folder's path.
  *
- * Two shapes are counted and not reported (Sentry DESKTOP-3P):
+ * Three shapes are counted and not reported (Sentry DESKTOP-3P):
  *
  * - A folder the task's own reap left a process working in. The process holds
  *   it, the leftover-processes toast told the user, and the removal is retried
@@ -372,9 +373,17 @@ function isUnexplainedFolderRefusal(attempt: GitRemovalAttempt): boolean {
  *   the same for an editor, Explorer, an indexer or antivirus as for a handle of
  *   ours, and another one cannot point at anything new. The folder stays and the
  *   startup retry removes it, so no user sees it. This has a cost. A future
- *   Kangentic handle leak in a worktree shows only as an Aptabase count. Every
- *   other shape still reports. The history is in docs/telemetry/error-reporting.md,
- *   "Counted, not reported".
+ *   Kangentic handle leak in a worktree shows only as an Aptabase count.
+ * - The cold open's retry (`startup_retry`), on Windows, refused `EBUSY` on the
+ *   `rmdir` of a folder inside the worktree (0.68.0) or on the folder itself
+ *   (0.67.0, a second install), with the same guards. Both are the owner's calls
+ *   on 2026-12-02. At a cold open Kangentic runs nothing in a Done task's
+ *   worktree, so the holder is outside the app. The cost is that a folder
+ *   something outside the app holds at every launch shows only as an Aptabase
+ *   count.
+ *
+ * Every other shape still reports. The history is in
+ * docs/telemetry/error-reporting.md, "Counted, not reported".
  *
  * The last scheduled retry (`done_retry_final`, 30 minutes after the Done move)
  * is not one of those callers, so a folder still there then reports, with
@@ -407,7 +416,7 @@ function reportWorktreeRemovalFailure(input: {
     && !input.timedOut
     // A refused attempt carries no errno today, so this guards a future one that does.
     && input.attempt.refused !== true
-    && DONE_MOVE_OWN_REMOVAL_CALLERS.has(input.caller)
+    && NO_HOLDER_COUNTED_CALLERS.has(input.caller)
   ) {
     countWorktreeRemovalFailure(input, errno, 'no_holder_seen', 'A worktree no probe saw a holder of could not be removed');
     return;
