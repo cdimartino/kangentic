@@ -43,10 +43,11 @@ function isRealPrompt(entry: TranscriptEntry): boolean {
 
 function textOf(entry: TranscriptEntry): string {
   if (entry.kind !== 'assistant') return '';
-  return entry.blocks
+  const text = entry.blocks
     .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
     .map((block) => block.text)
     .join('\n\n');
+  return (entry.replyLeadingWhitespace ?? '') + text;
 }
 
 /**
@@ -93,9 +94,13 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
   if (lastIndex < 0) return null;
 
   // The run of assistant entries it ends: the other blocks of the same message.
-  // A tool result, a user line, or a system line ends the run.
+  // A new final reply, tool result, user line, or system line ends the run.
   let firstIndex = lastIndex;
-  while (firstIndex > 0 && entries[firstIndex - 1].kind === 'assistant') firstIndex -= 1;
+  while (firstIndex > 0 && entries[firstIndex - 1].kind === 'assistant') {
+    const entry = entries[firstIndex];
+    if (entry.kind === 'assistant' && entry.startsReply) break;
+    firstIndex -= 1;
+  }
   const joined = entries
     .slice(firstIndex, lastIndex + 1)
     .map(textOf)

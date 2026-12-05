@@ -196,7 +196,7 @@ The rollout feeds the per-task stats as Claude's transcript does (`transcript-us
 
 The transcript parser (`get_transcript`, the Conversation viewer) maps `custom_tool_call` to a `tool_use` and `custom_tool_call_output` to a `tool_result`. An `apply_patch` input that names a file becomes `{ file_path, patch }` (see `fileChangeTools` below); a patch that names none, and any other freeform input, keeps its raw text. Every `apply_patch` is one ("This is a FREEFORM tool, so do not wrap the patch in JSON", `codex-rs/core/src/tools/handlers/apply_patch_spec.rs`), so before this every edit Codex made was missing from the viewer. `local_shell_call` and `web_search_call` become `tool_use` entries carrying their `action`, and an output given as content items reads as its text items joined by newlines.
 
-Assistant text keeps its leading Markdown indentation from the rollout through the final reply used by automations, so an indented code line cannot become a top-level fence during verdict matching.
+Codex's `final_answer` phase starts a new automation reply, so earlier commentary cannot carry an open code fence into it. The reply reader restores the rollout's leading whitespace for Markdown detection, while the Conversation viewer keeps its existing trimmed display text.
 
 Codex's rollout, transcript and model-history readers resolve Codex's home through `codexHomeDir` (`config-toml.ts`), so `$CODEX_HOME` is honored there too; with `~/.codex` hard-coded, a user with `CODEX_HOME` set got no rollout telemetry at all.
 

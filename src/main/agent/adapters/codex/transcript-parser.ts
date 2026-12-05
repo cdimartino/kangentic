@@ -160,7 +160,8 @@ function parseCodexRecord(
   if (payload.type === 'message') {
     const role = payload.role;
     if (role !== 'user' && role !== 'assistant') return; // skip developer/system
-    const text = joinContentText(payload.content, role === 'assistant');
+    const rawText = joinContentText(payload.content);
+    const text = Array.isArray(payload.content) ? rawText.trim() : rawText;
     if (text.length === 0) return;
     if (role === 'user') {
       // Skip Codex's injected context wrappers (not authored by the user).
@@ -169,7 +170,12 @@ function parseCodexRecord(
       }
       entries.push({ kind: 'user', uuid, ts, text });
     } else {
-      entries.push({ kind: 'assistant', uuid, ts, model: state.model, blocks: [{ type: 'text', text }] });
+      const leadingWhitespace = Array.isArray(payload.content) ? rawText.slice(0, rawText.length - rawText.trimStart().length) : '';
+      entries.push({
+        kind: 'assistant', uuid, ts, model: state.model, blocks: [{ type: 'text', text }],
+        ...(payload.phase === 'final_answer' ? { startsReply: true } : {}),
+        ...(leadingWhitespace ? { replyLeadingWhitespace: leadingWhitespace } : {}),
+      });
     }
     return;
   }
@@ -394,15 +400,14 @@ function parseTimestamp(value: unknown): number {
 }
 
 /** Join the `text` fields of a Codex message `content[]` (input_text/output_text/text). */
-function joinContentText(content: unknown, preserveIndentation: boolean): string {
+function joinContentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   const parts: string[] = [];
   for (const block of content) {
     if (isRecord(block) && typeof block.text === 'string') parts.push(block.text);
   }
-  const text = parts.join('');
-  return preserveIndentation ? text.trimEnd() : text.trim();
+  return parts.join('');
 }
 
 function tryParseJson(value: string): unknown {
