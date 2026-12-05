@@ -193,6 +193,13 @@ describe('terminal Codex memory citations', () => {
     expect(matchFinalLine(`!${verdict}`, footerWithVerdict)).toEqual({ met: false, reason: TEXT_MATCH_NO_REPLY_REASON });
   });
 
+  it('routes after a closed disclosure with only a newline before the footer', () => {
+    const body = `<details>\n<summary>Review context</summary>\n</details>\n${verdict}`;
+    const reply = `${body}\n${footer}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
   it('removes a repeated terminal footer in one pass', () => {
     const cleaned = stripMemoryCitationFooter(`${verdict}\n${footer}\n\n${footer}`);
     expect(cleaned).toBe(verdict);
@@ -210,6 +217,8 @@ describe('terminal Codex memory citations', () => {
     ['list-fenced example through EOF', `- \`\`\`xml\n  ${verdict}\n${footer.replace(/^/gm, '  ')}`],
     ['top-level fenced example after a closed list fence', `- \`\`\`xml\n  Example\n  \`\`\`\n\n\`\`\`\n${verdict}\n${footer}`],
     ['fenced example after a thematic break', `- - -\n  \`\`\`\n${verdict}\n${footer}`],
+    ['example inside an open disclosure', `<details>\n${verdict}\n${footer}`],
+    ['example inside an open HTML comment', `<!--\n${verdict}\n${footer}`],
     ['four-space-indented example', footer.replace(/^/gm, '    ')],
     ['tab-indented example', footer.replace(/^/gm, '\t')],
     ['inline opening tag', `Example: ${footer}`],

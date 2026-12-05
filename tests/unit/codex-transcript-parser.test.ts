@@ -79,6 +79,13 @@ function buildOverCapLines(cap: number, startIndex = 0): { lines: object[]; last
   return { lines, lastLineIndex: lineIndex - 1 };
 }
 
+function assistantMessage(text: string, phase?: 'commentary' | 'partial_answer' | 'final_answer'): object {
+  return {
+    type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+    payload: { type: 'message', role: 'assistant', phase, content: [{ type: 'output_text', text }] },
+  };
+}
+
 function writeFixture(lines: object[]): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-transcript-'));
   const file = path.join(dir, 'rollout.jsonl');
@@ -144,9 +151,10 @@ describe('parseCodexTranscript', () => {
     expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: rawReply.trim() }] });
   });
 
+  const citationFooter = '<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
+
   it('reads a final answer after separate commentary and keeps its own text blocks', async () => {
     const verdict = 'Verdict: Reverify';
-    const footer = '<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
     tmpFile = writeFixture([
       {
         type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
@@ -156,7 +164,7 @@ describe('parseCodexTranscript', () => {
         type: 'response_item', timestamp: '2026-06-12T10:00:01Z',
         payload: { type: 'message', role: 'assistant', phase: 'final_answer', content: [
           { type: 'output_text', text: 'The head changed.\n\n' },
-          { type: 'output_text', text: `${verdict}\n${footer}` },
+          { type: 'output_text', text: `${verdict}\n${citationFooter}` },
         ] },
       },
     ]);
@@ -166,6 +174,36 @@ describe('parseCodexTranscript', () => {
     expect(matchFinalLine(verdict, reply?.text).met).toBe(true);
   });
 
+  it.each([true, false])('forwards the partial and final answer when footer present is %s', async (withFooter) => {
+    const summary = '<details>\n<summary>Review context</summary>\n</details>\nThe head changed.';
+    const commentary = 'Progress:\n\`\`\`';
+    const verdict = 'Verdict: Reverify';
+    tmpFile = writeFixture([
+      assistantMessage(`    ${summary}`, 'partial_answer'),
+      assistantMessage(commentary, 'commentary'),
+      assistantMessage(withFooter ? `${verdict}\n${citationFooter}` : verdict, 'final_answer'),
+    ]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const reply = finalAgentReply(entries);
+    expect(reply?.text).toBe(withFooter ? `    ${summary}\n\n${verdict}` : `${summary}\n\n${commentary}\n\n${verdict}`);
+    expect(matchFinalLine(verdict, reply?.text).met).toBe(true);
+  });
+
+  it('cleans a phase-less answer after commentary ending in a fence', async () => {
+    const body = '<details>\n<summary>Review context</summary>\n</details>\nVerdict: Reverify';
+    tmpFile = writeFixture([assistantMessage('Example:\n\`\`\`', 'commentary'), assistantMessage(`${body}\n${citationFooter}`)]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const reply = finalAgentReply(entries);
+    expect(reply?.text).toBe(body);
+    expect(matchFinalLine('Verdict: Reverify', reply?.text).met).toBe(true);
+  });
+
+  it('does not fall back to a commentary verdict after a phase-less footer-only answer', async () => {
+    tmpFile = writeFixture([assistantMessage('Verdict: Reverify', 'commentary'), assistantMessage(citationFooter)]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    expect(finalAgentReply(entries)).toBeNull();
+  });
+
   it('keeps the established Conversation text for an indented reply without a footer', async () => {
     tmpFile = writeFixture([{
       type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
@@ -173,6 +211,7 @@ describe('parseCodexTranscript', () => {
     }]);
     const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
     expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: 'A paragraph' }] });
+    expect(finalAgentReply(entries)?.text).toBe('A paragraph');
   });
 
   it('skips developer messages and injected user context wrappers', async () => {
