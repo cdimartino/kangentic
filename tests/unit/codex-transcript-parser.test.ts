@@ -100,12 +100,13 @@ describe('parseCodexTranscript', () => {
     expect(entries).toEqual([]);
   });
 
-  it('routes on a verdict in a Codex rollout with a blank line between citation sections', async () => {
+  it('routes on a verdict in a Codex rollout with spaced and indented citation sections', async () => {
     const verdict = 'Verdict: Reverify';
     const reply = `The head changed.\n\n${verdict}`;
     const rawReply = [
-      reply, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1-2|note=[synthetic citation]',
-      '</citation_entries>', '', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+      reply, '', '<oai-mem-citation>', '    <citation_entries>', '    example.md:1-2|note=[synthetic citation]',
+      '    </citation_entries>', '', '    <rollout_ids>', '    00000000-0000-4000-8000-000000000001',
+      '    </rollout_ids>', '</oai-mem-citation>',
     ].join('\n');
     tmpFile = writeFixture([{
       type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
@@ -117,6 +118,7 @@ describe('parseCodexTranscript', () => {
     const automationReply = finalAgentReply(entries)?.text;
     expect(automationReply).toBe(reply);
     expect(matchFinalLine(verdict, automationReply).met).toBe(true);
+    expect(matchFinalLine(verdict, rawReply).met).toBe(true);
   });
 
   it('skips developer messages and injected user context wrappers', async () => {

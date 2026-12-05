@@ -158,6 +158,10 @@ describe('terminal Codex memory citations', () => {
     expect(finalMatchLine(`${verdict}\n\n${spacedFooter}`)).toBe(verdict);
   });
 
+  it('removes a footer after a closed code fence and the real verdict', () => {
+    expect(finalMatchLine(`~~~xml\nExample\n~~~~\n${verdict}\n${footer}`)).toBe(verdict);
+  });
+
   it('ignores a verdict inside the citation and treats a citation-only reply as empty', () => {
     const footerWithVerdict = footer.replace('example.md:1-2|note=[synthetic citation]', verdict);
     expect(matchFinalLine(verdict, `More work remains.\n${footerWithVerdict}`)).toEqual({
@@ -179,6 +183,8 @@ describe('terminal Codex memory citations', () => {
     ['nested reserved tag', footer.replace('example.md:1-2|note=[synthetic citation]', '<oai-mem-citation>')],
     ['nonterminal block', `${footer}\nMore work remains.`],
     ['fenced example', `\`\`\`xml\n${footer}\n\`\`\``],
+    ['backtick-fenced example through EOF', `\`\`\`xml\n${verdict}\n${footer}`],
+    ['tilde-fenced example through EOF after a shorter marker', `~~~~xml\n~~~\n${verdict}\n${footer}`],
     ['four-space-indented example', footer.replace(/^/gm, '    ')],
     ['tab-indented example', footer.replace(/^/gm, '\t')],
     ['inline opening tag', `Example: ${footer}`],
