@@ -35,15 +35,27 @@ function citationFooterStart(lines: readonly string[], end: number): number | nu
   return lines[index]?.trimEnd() === CITATION_OPEN ? index : null;
 }
 
+type MarkdownNode = {
+  type: string;
+  position?: ReturnType<typeof fromMarkdown>['position'];
+  children?: readonly MarkdownNode[];
+};
+
 function startsInsideLiteralBlock(reply: string, offset: number): boolean {
   const htmlBeforeFooter: string[] = [];
+  const pending: MarkdownNode[] = [...fromMarkdown(reply).children].reverse();
   // Flush-left tags cannot be inside a list item or block quote's code block.
-  for (const { type, position } of fromMarkdown(reply).children) {
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    const { type, position, children } = node;
     const start = position?.start.offset;
     const end = position?.end.offset;
-    if (start === undefined || end === undefined || start > offset) continue;
+    if (start === undefined || end === undefined || start >= offset) continue;
     if (type === 'code' && offset < end) return true;
-    if (type === 'html' && start < offset) htmlBeforeFooter.push(reply.slice(start, Math.min(offset, end)));
+    if (type === 'html') htmlBeforeFooter.push(reply.slice(start, Math.min(offset, end)));
+    // Inline HTML can close a disclosure even when Markdown split it into blocks.
+    if (children && type !== 'list' && type !== 'blockquote') {
+      for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]);
+    }
   }
   if (htmlBeforeFooter.length === 0) return false;
 
@@ -81,16 +93,27 @@ export function stripMemoryCitationFooter(reply: string): string {
   return normalizeMemoryCitationReply(reply) ?? reply;
 }
 
-/**
- * The reply's last line that has a word in it once normalized, trimmed but
- * otherwise as written, or null when no line does.
- */
-export function finalMatchLine(reply: string | null | undefined): string | null {
-  const lines = stripMemoryCitationFooter(reply ?? '').split(/\r?\n/);
+export type FinalLineReply = string | { text: string; finalLine?: string } | null | undefined;
+
+export function replyText(reply: FinalLineReply): string | null {
+  return typeof reply === 'string' ? reply : reply?.text ?? null;
+}
+
+export function lastWordLine(text: string): string | null {
+  const lines = text.split(/\r?\n/);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     if (normalizeForMatch(lines[index]) !== '') return lines[index].trim();
   }
   return null;
+}
+
+/**
+ * The reply's last line that has a word in it once normalized, trimmed but
+ * otherwise as written, or null when no line does.
+ */
+export function finalMatchLine(reply: FinalLineReply): string | null {
+  if (typeof reply === 'object' && reply?.finalLine !== undefined) return reply.finalLine;
+  return lastWordLine(stripMemoryCitationFooter(replyText(reply) ?? ''));
 }
 
 /**
@@ -101,7 +124,7 @@ export function finalMatchLine(reply: string | null | undefined): string | null 
  * thing to look at when a row did not run. With no line to read, nothing is
  * met, `!` patterns included: there is nothing to compare.
  */
-export function matchFinalLine(value: string, reply: string | null | undefined): FinalLineMatch {
+export function matchFinalLine(value: string, reply: FinalLineReply): FinalLineMatch {
   const line = finalMatchLine(reply);
   if (line === null) return { met: false, reason: TEXT_MATCH_NO_REPLY_REASON };
   return { met: textMatchMatches(value, line), reason: `The final line reads "${shownFinalLine(line)}".` };

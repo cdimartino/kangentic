@@ -198,18 +198,18 @@ describe('parseCodexTranscript', () => {
     expect(matchFinalLine('Verdict: Reverify', reply?.text).met).toBe(true);
   });
 
-  it('checks a final footer independently of a fence in a stable partial answer', async () => {
+  it.each(['final_answer', undefined] as const)('checks a final footer independently of a partial fence (phase %s)', async (phase) => {
     const partial = 'The head changed.\n~~~';
     const verdict = 'Verdict: Reverify';
     const terminal = `${verdict}\n${citationFooter}`;
     tmpFile = writeFixture([
       assistantMessage(partial, 'partial_answer'),
-      assistantMessage('Checking the head.', 'commentary'),
-      assistantMessage(terminal, 'final_answer'),
+      ...(phase ? [assistantMessage('Checking the head.', 'commentary')] : []),
+      assistantMessage(terminal, phase),
     ]);
     const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
     expect(reply?.text).toBe(`${partial}\n\n${verdict}`);
-    expect(matchFinalLine(verdict, reply?.text)).toEqual(matchFinalLine(verdict, terminal));
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, terminal));
   });
 
   it('does not fall back to a commentary verdict after a phase-less footer-only answer', async () => {
@@ -234,12 +234,27 @@ describe('parseCodexTranscript', () => {
       .toBe('First paragraph.\n\nSecond paragraph.');
   });
 
-  it('keeps commentary when the final record contains a literal citation example', async () => {
-    const literal = `\`\`\`xml\nVerdict: Reverify\n${citationFooter}`;
-    tmpFile = writeFixture([assistantMessage('Earlier commentary.', 'commentary'), assistantMessage(literal, 'final_answer')]);
-    const text = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile))?.text;
-    expect(text).toBe(`Earlier commentary.\n\n${literal}`);
-    expect(matchFinalLine('Verdict: Reverify', text).met).toBe(false);
+  it.each(['Earlier commentary.', 'Earlier commentary.\n```'])(
+    'keeps a separate literal citation example when commentary is %j', async (commentary) => {
+      const verdict = 'Verdict: Reverify';
+      const literal = `\`\`\`\n${verdict}\n${citationFooter}`;
+      tmpFile = writeFixture([assistantMessage(commentary, 'commentary'), assistantMessage(literal, 'final_answer')]);
+      const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+      expect(reply?.text).toBe(`${commentary}\n\n${literal}`);
+      expect(matchFinalLine(verdict, literal).met).toBe(false);
+      expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, literal));
+    },
+  );
+
+  it('forwards the verdict without the footer after an inline disclosure close', async () => {
+    const verdict = 'Verdict: Reverify';
+    const body = `<details>\n<summary>Review context</summary>\n\nThe head changed.</details>\n\n${verdict}`;
+    const terminal = `${body}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(terminal, 'final_answer')]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(body);
+    expect(matchFinalLine(verdict, terminal).met).toBe(true);
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, terminal));
   });
 
   it('keeps an indented malformed opener from becoming a valid citation on replay', async () => {

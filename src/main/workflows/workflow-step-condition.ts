@@ -1,6 +1,6 @@
 import type { ColumnAutomation, Swimlane, Task, TextMatchSource } from '../../shared/types';
 import { automationMovesTask, automationMoveTargetName, canColumnRun } from '../../shared/automation-manifest';
-import { finalMatchLine } from '../../shared/agent-final-line-match';
+import { finalMatchLine, type FinalLineReply } from '../../shared/agent-final-line-match';
 import { shownFinalLine, textMatchCanMatch, textMatchMatches } from '../../shared/final-line-match';
 import { doneColumn, isForwardOf, nextOnRoute, routeCandidates, routeColumns, type RouteFields } from '../../shared/workflow-route';
 import { resolveMoveTarget } from '../automations/move-target';
@@ -313,7 +313,7 @@ export function isSendBackOnly(column: Pick<Swimlane, 'position'>, exitRows: rea
 export function stepExitVerdict(
   column: Pick<Swimlane, 'name' | 'position'>,
   exitRows: readonly StepExitRow[],
-  agentReply: string | null,
+  agentReply: FinalLineReply,
   options: { waits?: boolean } = {},
 ): StepExitVerdict | null {
   const exits = agentExitRows(exitRows);

@@ -1,5 +1,5 @@
 import { automationMovesTask } from '../../../shared/automation-manifest';
-import { matchFinalLine } from '../../../shared/agent-final-line-match';
+import { matchFinalLine, replyText, type FinalLineReply } from '../../../shared/agent-final-line-match';
 import { matchUserMessage, type UserMessageRead } from '../../../shared/final-line-match';
 import type { ColumnAutomation } from '../../../shared/types';
 import { needsOwnerQuestion } from '../../../shared/workflow-needs-owner';
@@ -75,7 +75,7 @@ export interface JudgeColumnStopInput {
   rows: readonly ColumnAutomation[];
   runs: AutomationRunRepository;
   visitStartedAt: string | null;
-  readReply: () => Promise<string | null>;
+  readReply: () => Promise<FinalLineReply>;
   /**
    * The user's messages in the turn, for a spent row whose Text match is
    * on it (#1078). Absent, such a row reads as not met (fail closed).
@@ -145,7 +145,7 @@ export async function judgeColumnStop(input: JudgeColumnStopInput): Promise<void
     input.runs.recordColumnStop({ taskId: input.taskId, swimlaneId: input.swimlaneId, cause: 'spent-row', reason: spentReason(wouldHaveRun) });
     return;
   }
-  const ownerQuestion = needsOwnerQuestion(reply);
+  const ownerQuestion = needsOwnerQuestion(replyText(reply));
   if (ownerQuestion !== null) {
     recordReplyStop(input, current !== null, ownerQuestion || 'The agent asked for its owner.');
     return;
@@ -157,7 +157,7 @@ export async function judgeColumnStop(input: JudgeColumnStopInput): Promise<void
   const conditionRows = spent
     .map(({ row }) => row)
     .filter((row) => hasCondition(row) && (!hasFinalLine(row) || textMatchMet(row)));
-  const askNeedsAPerson = Boolean(reply?.trim());
+  const askNeedsAPerson = Boolean(replyText(reply)?.trim());
   if (conditionRows.length === 0 && !askNeedsAPerson) {
     clearReplyStop(input, current !== null, NO_MESSAGE_REASON);
     return;

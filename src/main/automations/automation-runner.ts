@@ -187,6 +187,8 @@ export interface RunAutomationsOptions {
    * final message; a Text match is never stored there, so none is checked.
    */
   agentReply?: string | null;
+  /** A line captured before separate reply records were joined for display. */
+  agentReplyFinalLine?: string;
   /**
    * Turn end only: the user's messages in the turn (#1078), read for the
    * rows whose Text match is on it (`hasUserTextMatch`). Absent or unreadable,
@@ -435,7 +437,7 @@ export async function runAutomations(options: RunAutomationsOptions): Promise<Au
       const patterns = interpolateTextMatch(automation.final_line, context.templateVars);
       const match = textMatchSourceOf(automation) === 'user'
         ? matchUserMessage(patterns, options.userMessage ?? { readable: false })
-        : matchFinalLine(patterns, options.agentReply);
+        : matchFinalLine(patterns, options.agentReplyFinalLine ?? options.agentReply);
       started.finalLine = match;
       if (!match.met) {
         const reason = textMatchNotMetReason(match);
