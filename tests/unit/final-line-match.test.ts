@@ -10,6 +10,7 @@
  * same real ending with the mark added, and says so.
  */
 import { describe, it, expect } from 'vitest';
+import { finalMatchLine, matchFinalLine, stripMemoryCitationFooter } from '../../src/shared/agent-final-line-match';
 import {
   TEXT_MATCH_NO_REPLY_REASON,
   TEXT_MATCH_PLACEHOLDER,
@@ -20,15 +21,12 @@ import {
   USER_TEXT_MATCH_RULED_OUT_REASON,
   textMatchVerdict,
   conditionKindsAsStored,
-  finalMatchLine,
   legacyTextMatch,
   lineMatchesPattern,
-  matchFinalLine,
   matchUserMessage,
   normalizeForMatch,
   normalizeTextMatch,
   parseTextMatch,
-  stripMemoryCitationFooter,
   textMatchCanMatch,
   textMatchFileValue,
   textMatchLines,

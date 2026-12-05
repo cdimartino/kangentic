@@ -37,7 +37,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderClosingBlock, renderSummary } from '../../scripts/review-verdict.mjs';
-import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { needsOwnerQuestion } from '../../src/shared/workflow-needs-owner';
 
 const REPOSITORY_ROOT = path.resolve(__dirname, '../..');

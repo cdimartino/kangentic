@@ -27,7 +27,7 @@ import { AutomationRunRepository } from '../../src/main/db/repositories/automati
 import { TaskMoveRepository } from '../../src/main/db/repositories/task-move-repository';
 import { SwimlaneRepository } from '../../src/main/db/repositories/swimlane-repository';
 import { nextOnRoute } from '../../src/shared/workflow-route';
-import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { supersedeTurnEndWork } from '../../src/main/automations/turn-end/turn-end-passes';
 import { resetAbandonedTurnsForTests } from '../../src/main/automations/turn-end/abandoned-turns';
 import { markRecapSession, recapKindOf, resetRecapSessionsForTests } from '../../src/main/automations/turn-end/recap-turns';

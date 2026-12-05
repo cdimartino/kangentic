@@ -1,4 +1,4 @@
-import { normalizeMemoryCitationReply } from '../../../shared/final-line-match';
+import { normalizeMemoryCitationReply } from '../../../shared/agent-final-line-match';
 import type { TranscriptEntry } from '../../../shared/types';
 
 /**

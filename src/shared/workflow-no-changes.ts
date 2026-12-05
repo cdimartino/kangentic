@@ -1,4 +1,5 @@
-import { finalMatchLine, normalizeForMatch } from './final-line-match';
+import { finalMatchLine } from './agent-final-line-match';
+import { normalizeForMatch } from './final-line-match';
 
 /**
  * The line a workflow task's agent ends its reply with when it has decided the
