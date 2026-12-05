@@ -54,7 +54,7 @@ import {
   summarize,
   truthOf,
 } from '../../scripts/eval-condition-check.mjs';
-import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 
 describe('the call the harness makes is the call the app makes', () => {
   it.each(['low', 'high'])('matches the Claude adapter\'s Condition-check flags, settings and thinking pin at %s', async (effort) => {

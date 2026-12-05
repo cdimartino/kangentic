@@ -1,5 +1,6 @@
 import { automationMovesTask } from '../../../shared/automation-manifest';
-import { matchFinalLine, matchUserMessage, type UserMessageRead } from '../../../shared/final-line-match';
+import { matchFinalLine } from '../../../shared/agent-final-line-match';
+import { matchUserMessage, type UserMessageRead } from '../../../shared/final-line-match';
 import type { ColumnAutomation } from '../../../shared/types';
 import { needsOwnerQuestion } from '../../../shared/workflow-needs-owner';
 import type { AutomationRunRepository } from '../../db/repositories/automation-run-repository';

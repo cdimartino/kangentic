@@ -45,7 +45,8 @@ import {
 import { clearHeldMove, getHeldMove, getRecoveryEntry, setHeldMove, type HeldMove } from '../../workflows/workflow-recovery-state';
 import { needsOwnerQuestion } from '../../../shared/workflow-needs-owner';
 import { noChangesReason } from '../../../shared/workflow-no-changes';
-import { finalMatchLine, type UserMessageRead } from '../../../shared/final-line-match';
+import { finalMatchLine } from '../../../shared/agent-final-line-match';
+import { type UserMessageRead } from '../../../shared/final-line-match';
 import { setWorkflowCatchUp } from '../../workflows/workflow-catch-up';
 import type { AutomationRunRepository, RunConditionAnswer } from '../../db/repositories/automation-run-repository';
 import type { TaskVisit } from '../../db/repositories/task-move-repository';

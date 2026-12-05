@@ -1,6 +1,7 @@
 import type { ColumnAutomation, Swimlane, Task, TextMatchSource } from '../../shared/types';
 import { automationMovesTask, automationMoveTargetName, canColumnRun } from '../../shared/automation-manifest';
-import { finalMatchLine, shownFinalLine, textMatchCanMatch, textMatchMatches } from '../../shared/final-line-match';
+import { finalMatchLine } from '../../shared/agent-final-line-match';
+import { shownFinalLine, textMatchCanMatch, textMatchMatches } from '../../shared/final-line-match';
 import { doneColumn, isForwardOf, nextOnRoute, routeCandidates, routeColumns, type RouteFields } from '../../shared/workflow-route';
 import { resolveMoveTarget } from '../automations/move-target';
 import { hasFinalLine, textMatchSourceOf } from '../automations/row-guards';

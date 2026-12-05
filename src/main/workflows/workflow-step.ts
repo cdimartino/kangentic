@@ -25,7 +25,7 @@ import { workflowOfTask } from './workflow-home';
 import { workflowEngineReporter } from './workflow-report';
 import { needsOwnerQuestion } from '../../shared/workflow-needs-owner';
 import { noChangesReason } from '../../shared/workflow-no-changes';
-import { finalMatchLine } from '../../shared/final-line-match';
+import { finalMatchLine } from '../../shared/agent-final-line-match';
 import { readWorktreeWork } from '../git/worktree-head';
 
 /**

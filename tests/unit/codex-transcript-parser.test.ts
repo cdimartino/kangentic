@@ -15,7 +15,7 @@ import { chunkTranscript } from '../../src/main/retrieval/conversation/transcrip
 import { changedFilesFromChunkTexts } from '../../src/main/retrieval/change/change-record';
 import { CodexAdapter } from '../../src/main/agent/adapters/codex/codex-adapter';
 import { finalAgentReply } from '../../src/main/agent/shared/agent-reply';
-import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 
 describe('patchFilePaths', () => {
   it('names every file an apply_patch hunk touches, in order, once each (apply_patch.lark, 0.163.0)', () => {
