@@ -145,7 +145,7 @@ export async function judgeColumnStop(input: JudgeColumnStopInput): Promise<void
     input.runs.recordColumnStop({ taskId: input.taskId, swimlaneId: input.swimlaneId, cause: 'spent-row', reason: spentReason(wouldHaveRun) });
     return;
   }
-  const ownerQuestion = needsOwnerQuestion(replyText(reply));
+  const ownerQuestion = needsOwnerQuestion(reply);
   if (ownerQuestion !== null) {
     recordReplyStop(input, current !== null, ownerQuestion || 'The agent asked for its owner.');
     return;

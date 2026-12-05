@@ -198,12 +198,16 @@ describe('parseCodexTranscript', () => {
     expect(matchFinalLine('Verdict: Reverify', reply?.text).met).toBe(true);
   });
 
-  it.each(['final_answer', undefined] as const)('checks a final footer independently of a partial fence (phase %s)', async (phase) => {
+  it.each([
+    ['partial_answer', 'final_answer'],
+    ['partial_answer', undefined],
+    [undefined, undefined],
+  ] as const)('checks a final footer independently of a prior fence (phases %s, %s)', async (earlierPhase, phase) => {
     const partial = 'The head changed.\n~~~';
     const verdict = 'Verdict: Reverify';
     const terminal = `${verdict}\n${citationFooter}`;
     tmpFile = writeFixture([
-      assistantMessage(partial, 'partial_answer'),
+      assistantMessage(partial, earlierPhase),
       ...(phase ? [assistantMessage('Checking the head.', 'commentary')] : []),
       assistantMessage(terminal, phase),
     ]);
@@ -234,21 +238,29 @@ describe('parseCodexTranscript', () => {
       .toBe('First paragraph.\n\nSecond paragraph.');
   });
 
-  it.each(['Earlier commentary.', 'Earlier commentary.\n```'])(
-    'keeps a separate literal citation example when commentary is %j', async (commentary) => {
+  it.each([
+    ['Earlier commentary.', 'commentary', 'final_answer'],
+    ['Earlier commentary.\n```', 'commentary', 'final_answer'],
+    ['Earlier text.\n```', undefined, undefined],
+  ] as const)(
+    'keeps a separate literal citation example after %j (phases %s, %s)', async (earlier, earlierPhase, phase) => {
       const verdict = 'Verdict: Reverify';
       const literal = `\`\`\`\n${verdict}\n${citationFooter}`;
-      tmpFile = writeFixture([assistantMessage(commentary, 'commentary'), assistantMessage(literal, 'final_answer')]);
+      tmpFile = writeFixture([assistantMessage(earlier, earlierPhase), assistantMessage(literal, phase)]);
       const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
-      expect(reply?.text).toBe(`${commentary}\n\n${literal}`);
+      expect(reply?.text).toBe(`${earlier}\n\n${literal}`);
       expect(matchFinalLine(verdict, literal).met).toBe(false);
       expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, literal));
     },
   );
 
-  it('forwards the verdict without the footer after an inline disclosure close', async () => {
+  it.each([
+    ['a paragraph with an inline disclosure close', '<details>\n<summary>Review context</summary>\n\nThe head changed.</details>'],
+    ['a list item with an inline disclosure close', '<details>\n\n- Review complete.</details>'],
+    ['an inline JSX example', 'Use the <StatusBadge /> component.'],
+  ])('forwards the real verdict without the footer after %s', async (_shape, prefix) => {
     const verdict = 'Verdict: Reverify';
-    const body = `<details>\n<summary>Review context</summary>\n\nThe head changed.</details>\n\n${verdict}`;
+    const body = `${prefix}\n\n${verdict}`;
     const terminal = `${body}\n${citationFooter}`;
     tmpFile = writeFixture([assistantMessage(terminal, 'final_answer')]);
     const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));

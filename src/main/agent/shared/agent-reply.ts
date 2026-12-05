@@ -108,8 +108,8 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
     .filter((part) => part.text.trim().length > 0);
   // Earlier records can contain their own Markdown and commentary verdicts.
   const lastCommentary = parts.findLastIndex((part, index) => part.phase === 'commentary' && index < parts.length - 1);
-  const lastPartial = parts.findLastIndex((part, index) => part.phase === 'partial_answer' && index < parts.length - 1);
-  const answerStart = Math.max(lastCommentary + 1, lastPartial + 1, parts.findLastIndex((part) => part.phase === 'final_answer'));
+  // A recorded phase, including 'unphased', marks a complete assistant record.
+  const answerStart = Math.max(0, parts.findLastIndex((part) => part.phase !== undefined));
   const answer = parts.slice(answerStart).map((part) => part.source).join('\n\n');
   const cleanedAnswer = normalizeMemoryCitationReply(answer);
   let text: string;

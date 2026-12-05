@@ -174,7 +174,7 @@ function parseCodexRecord(
       const phase = payload.phase;
       entries.push({
         kind: 'assistant', uuid, ts, model: state.model, blocks: [{ type: 'text', text }],
-        ...(phase === 'commentary' || phase === 'partial_answer' || phase === 'final_answer' ? { replyPhase: phase } : {}),
+        replyPhase: phase === 'commentary' || phase === 'partial_answer' || phase === 'final_answer' ? phase : 'unphased',
         ...(leadingWhitespace ? { replyLeadingWhitespace: leadingWhitespace } : {}),
       });
     }
