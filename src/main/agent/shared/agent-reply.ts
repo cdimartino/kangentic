@@ -1,4 +1,4 @@
-import { normalizeMemoryCitationReply } from '../../../shared/agent-final-line-match';
+import { hasMemoryCitationTail, normalizeMemoryCitationReply } from '../../../shared/agent-final-line-match';
 import type { TranscriptEntry } from '../../../shared/types';
 
 /**
@@ -43,11 +43,10 @@ function isRealPrompt(entry: TranscriptEntry): boolean {
 
 function textOf(entry: TranscriptEntry): string {
   if (entry.kind !== 'assistant') return '';
-  const text = entry.blocks
+  return entry.blocks
     .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
     .map((block) => block.text)
     .join('\n\n');
-  return (entry.replyLeadingWhitespace ?? '') + text;
 }
 
 /**
@@ -100,13 +99,27 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
   const parts = entries
     .slice(firstIndex, lastIndex + 1)
     .filter((entry) => entry.kind === 'assistant')
-    .map((entry) => ({ text: textOf(entry), phase: entry.replyPhase }))
+    .map((entry) => {
+      const text = textOf(entry);
+      return { text, source: (entry.replyLeadingWhitespace ?? '') + text, phase: entry.replyPhase };
+    })
     .filter((part) => part.text.trim().length > 0);
-  // Commentary can carry its own open fence or verdict. Keep stable answer text across it.
+  // Earlier records can contain their own Markdown and commentary verdicts.
   const lastCommentary = parts.findLastIndex((part, index) => part.phase === 'commentary' && index < parts.length - 1);
-  const answer = parts.filter((part, index) => index > lastCommentary || part.phase === 'partial_answer')
-    .map((part) => part.text).join('\n\n').trimEnd();
-  const text = normalizeMemoryCitationReply(answer) ?? parts.map((part) => part.text).join('\n\n').trim();
+  const answerStart = Math.max(lastCommentary + 1, parts.findLastIndex((part) => part.phase === 'final_answer'));
+  const answer = parts.slice(answerStart).map((part) => part.source).join('\n\n');
+  const cleanedAnswer = normalizeMemoryCitationReply(answer);
+  let text: string;
+  if (cleanedAnswer !== null) {
+    const stableParts = parts.slice(0, answerStart)
+      .filter((part, index) => part.phase === 'partial_answer' || (index > lastCommentary && part.phase !== 'commentary'));
+    text = [...stableParts.map((part) => part.source), cleanedAnswer].filter(Boolean).join('\n\n');
+  } else if (hasMemoryCitationTail(answer)) {
+    // Keep the source indentation so replay cannot turn an example into a footer.
+    text = parts.map((part) => part.source).join('\n\n').trimEnd();
+  } else {
+    text = parts.map((part) => part.text).join('\n\n').trim();
+  }
   if (!text) return null;
   const last = entries[lastIndex];
   return { text, uuid: last.uuid, ts: last.ts };

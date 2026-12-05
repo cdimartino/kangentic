@@ -36,25 +36,32 @@ function citationFooterStart(lines: readonly string[], end: number): number | nu
 }
 
 function startsInsideLiteralBlock(reply: string, offset: number): boolean {
+  const htmlBeforeFooter: string[] = [];
   // Flush-left tags cannot be inside a list item or block quote's code block.
-  return fromMarkdown(reply).children.some(({ type, position }) => {
+  for (const { type, position } of fromMarkdown(reply).children) {
     const start = position?.start.offset;
     const end = position?.end.offset;
-    if (start === undefined || end === undefined || offset < start || offset >= end) return false;
-    if (type === 'code') return true;
-    if (type !== 'html' || start === offset) return false;
+    if (start === undefined || end === undefined || start > offset) continue;
+    if (type === 'code' && offset < end) return true;
+    if (type === 'html' && start < offset) htmlBeforeFooter.push(reply.slice(start, Math.min(offset, end)));
+  }
+  if (htmlBeforeFooter.length === 0) return false;
 
-    // CommonMark can keep text after a closed HTML element in the same block.
-    const fragment = parseFragment(reply.slice(start, end), { sourceCodeLocationInfo: true });
-    return !fragment.childNodes.some((node) => 'tagName' in node && node.tagName === CITATION_TAG
-      && node.sourceCodeLocation?.startOffset === offset - start);
-  });
+  // A disclosure can stay open across the blank lines that split Markdown blocks.
+  const prefix = `${htmlBeforeFooter.join('\n')}\n`;
+  const fragment = parseFragment(prefix + CITATION_OPEN + CITATION_CLOSE, { sourceCodeLocationInfo: true });
+  return !fragment.childNodes.some((node) => 'tagName' in node && node.tagName === CITATION_TAG
+    && node.sourceCodeLocation?.startOffset === prefix.length);
 }
 
-/** Normalize a complete terminal citation, preserving literal examples. Null when no footer is present. */
+export function hasMemoryCitationTail(reply: string): boolean {
+  return reply.trimEnd().endsWith(CITATION_CLOSE);
+}
+
+/** Return the reply with its terminal citation removed, or null if nothing was removed. */
 export function normalizeMemoryCitationReply(reply: string): string | null {
+  if (!hasMemoryCitationTail(reply)) return null;
   const trimmed = reply.trimEnd();
-  if (!trimmed.endsWith(CITATION_CLOSE)) return null;
 
   const lines = trimmed.split('\n');
   let end = lines.length - 1;
@@ -66,7 +73,7 @@ export function normalizeMemoryCitationReply(reply: string): string | null {
   if (footerStart === lines.length) return null;
   let offset = 0;
   for (let index = 0; index < footerStart; index += 1) offset += lines[index].length + 1;
-  if (startsInsideLiteralBlock(trimmed, offset)) return reply;
+  if (startsInsideLiteralBlock(trimmed, offset)) return null;
   return lines.slice(0, end + 1).join('\n').trimEnd();
 }
 

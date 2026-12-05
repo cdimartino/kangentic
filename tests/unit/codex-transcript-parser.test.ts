@@ -198,6 +198,20 @@ describe('parseCodexTranscript', () => {
     expect(matchFinalLine('Verdict: Reverify', reply?.text).met).toBe(true);
   });
 
+  it('checks a final footer independently of a fence in a stable partial answer', async () => {
+    const partial = 'The head changed.\n~~~';
+    const verdict = 'Verdict: Reverify';
+    const terminal = `${verdict}\n${citationFooter}`;
+    tmpFile = writeFixture([
+      assistantMessage(partial, 'partial_answer'),
+      assistantMessage('Checking the head.', 'commentary'),
+      assistantMessage(terminal, 'final_answer'),
+    ]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(`${partial}\n\n${verdict}`);
+    expect(matchFinalLine(verdict, reply?.text)).toEqual(matchFinalLine(verdict, terminal));
+  });
+
   it('does not fall back to a commentary verdict after a phase-less footer-only answer', async () => {
     tmpFile = writeFixture([assistantMessage('Verdict: Reverify', 'commentary'), assistantMessage(citationFooter)]);
     const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
@@ -212,6 +226,30 @@ describe('parseCodexTranscript', () => {
     const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
     expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: 'A paragraph' }] });
     expect(finalAgentReply(entries)?.text).toBe('A paragraph');
+  });
+
+  it('joins the display text of two footer-free records', async () => {
+    tmpFile = writeFixture([assistantMessage('First paragraph.'), assistantMessage('    Second paragraph.')]);
+    expect(finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile))?.text)
+      .toBe('First paragraph.\n\nSecond paragraph.');
+  });
+
+  it('keeps commentary when the final record contains a literal citation example', async () => {
+    const literal = `\`\`\`xml\nVerdict: Reverify\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage('Earlier commentary.', 'commentary'), assistantMessage(literal, 'final_answer')]);
+    const text = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile))?.text;
+    expect(text).toBe(`Earlier commentary.\n\n${literal}`);
+    expect(matchFinalLine('Verdict: Reverify', text).met).toBe(false);
+  });
+
+  it('keeps an indented malformed opener from becoming a valid citation on replay', async () => {
+    const malformed = `    ${citationFooter}`;
+    const pattern = '!Verdict: Reverify';
+    tmpFile = writeFixture([assistantMessage(malformed), assistantMessage('   ')]);
+    const text = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile))?.text;
+    expect(text).toBe(malformed);
+    expect(matchFinalLine(pattern, malformed).met).toBe(true);
+    expect(matchFinalLine(pattern, text)).toEqual(matchFinalLine(pattern, malformed));
   });
 
   it('skips developer messages and injected user context wrappers', async () => {
