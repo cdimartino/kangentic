@@ -160,7 +160,7 @@ function parseCodexRecord(
   if (payload.type === 'message') {
     const role = payload.role;
     if (role !== 'user' && role !== 'assistant') return; // skip developer/system
-    const text = joinContentText(payload.content);
+    const text = joinContentText(payload.content, role === 'assistant');
     if (text.length === 0) return;
     if (role === 'user') {
       // Skip Codex's injected context wrappers (not authored by the user).
@@ -394,14 +394,15 @@ function parseTimestamp(value: unknown): number {
 }
 
 /** Join the `text` fields of a Codex message `content[]` (input_text/output_text/text). */
-function joinContentText(content: unknown): string {
+function joinContentText(content: unknown, preserveIndentation: boolean): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   const parts: string[] = [];
   for (const block of content) {
     if (isRecord(block) && typeof block.text === 'string') parts.push(block.text);
   }
-  return parts.join('').trim();
+  const text = parts.join('');
+  return preserveIndentation ? text.trimEnd() : text.trim();
 }
 
 function tryParseJson(value: string): unknown {

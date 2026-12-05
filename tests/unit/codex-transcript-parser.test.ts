@@ -121,6 +121,29 @@ describe('parseCodexTranscript', () => {
     expect(matchFinalLine(verdict, rawReply).met).toBe(true);
   });
 
+  it.each([
+    ['a real verdict', '', true],
+    ['a verdict inside a top-level fence through EOF', '\`\`\`\n', false],
+  ])('preserves leading Markdown indentation before %s in a Codex rollout', async (_shape, fence, matches) => {
+    const verdict = 'Verdict: Reverify';
+    const body = `    \`\`\`\n    Example\n\n${fence}${verdict}`;
+    const rawReply = [
+      body, '<oai-mem-citation>', '<citation_entries>', '</citation_entries>',
+      '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    tmpFile = writeFixture([{
+      type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: rawReply }] },
+    }]);
+
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const forwarded = finalAgentReply(entries)?.text;
+    expect(matchFinalLine(verdict, rawReply).met).toBe(matches);
+    expect(matchFinalLine(verdict, forwarded).met).toBe(matches);
+    expect(forwarded).toBe(matches ? body : rawReply);
+    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: rawReply }] });
+  });
+
   it('skips developer messages and injected user context wrappers', async () => {
     tmpFile = writeFixture([
       { type: 'response_item', timestamp: '2026-06-12T10:00:00Z', payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: '<permissions instructions>x' }] } },
