@@ -1,9 +1,10 @@
+import { stripMemoryCitationFooter } from '../../../shared/final-line-match';
 import type { TranscriptEntry } from '../../../shared/types';
 
 /**
  * The agent's reply at the end of its last turn: what `{{agentReply}}` resolves
  * to. The same final answer `kangentic_get_transcript` returns for
- * `view: "result"` (`filterTranscriptView`), with two differences that make it
+ * `view: "result"` (`filterTranscriptView`), with differences that make it
  * safe to hand to another agent:
  *
  * - **It never walks back past the turn.** `view: "result"` returns the last
@@ -16,6 +17,8 @@ import type { TranscriptEntry } from '../../../shared/types';
  *   message on its own transcript line, so a message with two text blocks
  *   parses as two assistant entries in a row. The final run of assistant
  *   entries is joined, text blocks only, with its line breaks.
+ * - **It drops terminal Codex memory citation metadata.** Routing and reply
+ *   forwarding see the answer without its citation footer.
  *
  * Null when the turn said nothing a reader could hand on.
  */
@@ -93,12 +96,13 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
   // A tool result, a user line, or a system line ends the run.
   let firstIndex = lastIndex;
   while (firstIndex > 0 && entries[firstIndex - 1].kind === 'assistant') firstIndex -= 1;
-  const text = entries
+  const joined = entries
     .slice(firstIndex, lastIndex + 1)
     .map(textOf)
     .filter((part) => part.trim().length > 0)
     .join('\n\n')
     .trim();
+  const text = stripMemoryCitationFooter(joined);
   if (!text) return null;
   const last = entries[lastIndex];
   return { text, uuid: last.uuid, ts: last.ts };

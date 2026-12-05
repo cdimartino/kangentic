@@ -28,6 +28,23 @@ const toolResult = (): TranscriptEntry => ({ kind: 'tool_result', uuid: `r${++cl
 const thinking = (): TranscriptEntry => ({ kind: 'assistant', uuid: `a${++clock}`, ts: clock, blocks: [{ type: 'thinking', text: 'hmm' }] });
 
 describe('finalAgentReply', () => {
+  const citationFooter = '<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n'
+    + '<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
+
+  it('forwards the full reply without a separate citation block and keeps its identity', () => {
+    const reply = 'The head changed.\n\nVerdict: Reverify';
+    const citation = assistantText(citationFooter);
+    expect(finalAgentReply([user('go'), assistantText(reply), citation])).toEqual({
+      text: reply, uuid: citation.uuid, ts: citation.ts,
+    });
+  });
+
+  it('returns no reply for a citation-only turn, even after an older verdict', () => {
+    expect(finalAgentReply([
+      user('first'), assistantText('Verdict: Reverify'), user('second'), assistantText(citationFooter),
+    ])).toBeNull();
+  });
+
   it('returns the last message of the turn, with its line breaks', () => {
     const entries = [
       user('/code-review'),

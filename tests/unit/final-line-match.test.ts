@@ -28,6 +28,7 @@ import {
   normalizeForMatch,
   normalizeTextMatch,
   parseTextMatch,
+  stripMemoryCitationFooter,
   textMatchCanMatch,
   textMatchFileValue,
   textMatchLines,
@@ -132,6 +133,52 @@ describe('matchFinalLine: the board rows on real endings', () => {
     const reply = `### Decisions made (0)\n\nNone.\n\n${renderClosingBlock(report)}`;
     expect(matchFinalLine('Verdict: Blocked', reply).met).toBe(true);
     expect(matchFinalLine('Verdict: Ready', reply).met).toBe(false);
+  });
+});
+
+describe('terminal Codex memory citations', () => {
+  const verdict = 'Verdict: Reverify';
+  const footer = [
+    '<oai-mem-citation>',
+    '<citation_entries>',
+    'example.md:1-2|note=[synthetic citation]',
+    '</citation_entries>',
+    '<rollout_ids>',
+    '</rollout_ids>',
+    '</oai-mem-citation>',
+  ].join('\n');
+
+  it('reads the verdict before a complete citation with CRLF and trailing whitespace', () => {
+    const reply = `${verdict}\n\n${footer}\n  `.replaceAll('\n', '\r\n');
+    expect(matchFinalLine(verdict, reply)).toEqual({ met: true, reason: `The final line reads "${verdict}".` });
+  });
+
+  it('ignores a verdict inside the citation and treats a citation-only reply as empty', () => {
+    const footerWithVerdict = footer.replace('example.md:1-2|note=[synthetic citation]', verdict);
+    expect(matchFinalLine(verdict, `More work remains.\n${footerWithVerdict}`)).toEqual({
+      met: false,
+      reason: 'The final line reads "More work remains.".',
+    });
+    expect(matchFinalLine(`!${verdict}`, footerWithVerdict)).toEqual({ met: false, reason: TEXT_MATCH_NO_REPLY_REASON });
+  });
+
+  it('removes a repeated terminal footer in one pass', () => {
+    const cleaned = stripMemoryCitationFooter(`${verdict}\n${footer}\n\n${footer}`);
+    expect(cleaned).toBe(verdict);
+    expect(stripMemoryCitationFooter(cleaned)).toBe(cleaned);
+  });
+
+  it.each([
+    ['missing outer close', footer.replace('\n</oai-mem-citation>', '')],
+    ['mismatched section', footer.replace('</citation_entries>', '</rollout_ids>')],
+    ['nested reserved tag', footer.replace('example.md:1-2|note=[synthetic citation]', '<oai-mem-citation>')],
+    ['nonterminal block', `${footer}\nMore work remains.`],
+    ['fenced example', `\`\`\`xml\n${footer}\n\`\`\``],
+    ['inline opening tag', `Example: ${footer}`],
+  ])('preserves a %s', (_shape, text) => {
+    const reply = `${verdict}\n\n${text}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(reply);
+    expect(matchFinalLine(verdict, reply).met).toBe(false);
   });
 });
 
