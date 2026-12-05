@@ -51,6 +51,11 @@ describe('finalAgentReply', () => {
     expect(finalAgentReply([user('go'), assistantText(reply)])?.text).toBe(reply);
   });
 
+  it('forwards a citation-shaped example in a code fence through EOF', () => {
+    const reply = `\`\`\`xml\nVerdict: Reverify\n${citationFooter}`;
+    expect(finalAgentReply([user('go'), assistantText(reply)])?.text).toBe(reply);
+  });
+
   it('returns the last message of the turn, with its line breaks', () => {
     const entries = [
       user('/code-review'),

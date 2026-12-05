@@ -230,8 +230,9 @@ const CITATION_SECTIONS_FROM_END = [
 ] as const;
 const CITATION_TAGS = new Set<string>([CITATION_OPEN, CITATION_CLOSE, ...CITATION_SECTIONS_FROM_END.flat()]);
 const MARKDOWN_CODE_INDENT = /^(?: {4}| {0,3}\t)/;
+const MARKDOWN_FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/;
 
-function isCitationTag(line: string | undefined, tag: string): boolean {
+function isOuterCitationTag(line: string | undefined, tag: string): boolean {
   return line !== undefined && !MARKDOWN_CODE_INDENT.test(line) && line.trim() === tag;
 }
 
@@ -245,16 +246,31 @@ function previousNonblankLine(lines: readonly string[], index: number): number {
 
 /** Walk backwards over the ordered sections, stopping at any reserved tag. */
 function citationFooterStart(lines: readonly string[], end: number): number | null {
-  if (!isCitationTag(lines[end], CITATION_CLOSE)) return null;
+  if (!isOuterCitationTag(lines[end], CITATION_CLOSE)) return null;
   let index = previousNonblankLine(lines, end);
   for (const [openingTag, closingTag] of CITATION_SECTIONS_FROM_END) {
-    if (!isCitationTag(lines[index], closingTag)) return null;
+    if (lines[index]?.trim() !== closingTag) return null;
     index -= 1;
     while (index >= 0 && !CITATION_TAGS.has(lines[index].trim())) index -= 1;
-    if (!isCitationTag(lines[index], openingTag)) return null;
+    if (lines[index]?.trim() !== openingTag) return null;
     index = previousNonblankLine(lines, index);
   }
-  return isCitationTag(lines[index], CITATION_OPEN) ? index : null;
+  return isOuterCitationTag(lines[index], CITATION_OPEN) ? index : null;
+}
+
+function hasOpenMarkdownFence(lines: readonly string[], end: number): boolean {
+  let openingFence = '';
+  for (let index = 0; index <= end; index += 1) {
+    const fence = MARKDOWN_FENCE.exec(lines[index]);
+    if (!fence) continue;
+    const [, marker, suffix] = fence;
+    if (!openingFence) {
+      if (marker[0] === '~' || !suffix.includes('`')) openingFence = marker;
+    } else if (marker[0] === openingFence[0] && marker.length >= openingFence.length && /^[ \t]*$/.test(suffix)) {
+      openingFence = '';
+    }
+  }
+  return openingFence !== '';
 }
 
 /** Remove complete Codex citation blocks from the end of an assistant reply. */
@@ -267,7 +283,8 @@ export function stripMemoryCitationFooter(reply: string): string {
   for (let start = citationFooterStart(lines, end); start !== null; start = citationFooterStart(lines, end)) {
     end = previousNonblankLine(lines, start);
   }
-  return end === lines.length - 1 ? reply : lines.slice(0, end + 1).join('\n').trimEnd();
+  if (end === lines.length - 1 || hasOpenMarkdownFence(lines, end)) return reply;
+  return lines.slice(0, end + 1).join('\n').trimEnd();
 }
 
 /**
