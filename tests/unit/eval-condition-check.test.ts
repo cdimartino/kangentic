@@ -405,6 +405,19 @@ describe('Text match rows', () => {
     expect(outcomeOf([move, apply], unfinished)).toBe('apply');
   });
 
+  it('routes identically with or without a Codex memory citation in a replayed reply', () => {
+    const verdict = 'Verdict: Reverify';
+    const reverify = { ...move, key: 'reverify', finalLine: verdict };
+    const replyWithCitation = [
+      verdict, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1-2|note=[synthetic citation]',
+      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    const rows = [reverify, apply];
+    const expected = matchRowsInCode(rows, verdict, matchFinalLine);
+    expect(outcomeOf(rows, expected)).toBe('reverify');
+    expect(matchRowsInCode(rows, replyWithCitation, matchFinalLine)).toEqual(expected);
+  });
+
   it('judges a ! row with the shipped matcher: any line but the one it rules out', () => {
     const notWaiting = { ...apply, key: 'apply', finalLine: '!Design: waiting on you' };
     expect(matchRowsInCode([notWaiting], 'All three fixed.\n\nFindings: applied', matchFinalLine)).toEqual(new Map([['apply', true]]));
