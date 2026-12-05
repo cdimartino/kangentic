@@ -18,6 +18,7 @@
  *    trailing zero-width space is not a line.
  *  - Runs of spaces.
  *
+ * A terminal Codex memory citation is removed before matching.
  * The line is the LAST one that still has a word in it after that, so a
  * closing code fence or a `---` rule after the real last line is skipped
  * rather than read as the answer. A line that appears only mid-message never
@@ -221,12 +222,48 @@ export function normalizeForMatch(text: string): string {
   return spaced(text).trim();
 }
 
+const CITATION_OPEN = '<oai-mem-citation>';
+const CITATION_CLOSE = '</oai-mem-citation>';
+const CITATION_SECTIONS_FROM_END = [
+  ['<rollout_ids>', '</rollout_ids>'],
+  ['<citation_entries>', '</citation_entries>'],
+] as const;
+const CITATION_TAGS = new Set<string>([CITATION_OPEN, CITATION_CLOSE, ...CITATION_SECTIONS_FROM_END.flat()]);
+
+/** Walk backwards over the ordered sections, stopping at any reserved tag. */
+function citationFooterStart(lines: readonly string[], end: number): number | null {
+  if (lines[end]?.trim() !== CITATION_CLOSE) return null;
+  let index = end - 1;
+  for (const [openingTag, closingTag] of CITATION_SECTIONS_FROM_END) {
+    if (lines[index]?.trim() !== closingTag) return null;
+    index -= 1;
+    while (index >= 0 && !CITATION_TAGS.has(lines[index].trim())) index -= 1;
+    if (lines[index]?.trim() !== openingTag) return null;
+    index -= 1;
+  }
+  return lines[index]?.trim() === CITATION_OPEN ? index : null;
+}
+
+/** Remove complete Codex citation blocks from the end of an assistant reply. */
+export function stripMemoryCitationFooter(reply: string): string {
+  const trimmed = reply.trimEnd();
+  if (!trimmed.endsWith(CITATION_CLOSE)) return reply;
+
+  const lines = trimmed.split('\n');
+  let end = lines.length - 1;
+  for (let start = citationFooterStart(lines, end); start !== null; start = citationFooterStart(lines, end)) {
+    end = start - 1;
+    while (end >= 0 && lines[end].trim() === '') end -= 1;
+  }
+  return end === lines.length - 1 ? reply : lines.slice(0, end + 1).join('\n').trimEnd();
+}
+
 /**
  * The reply's last line that has a word in it once normalized, trimmed but
  * otherwise as written, or null when no line does.
  */
 export function finalMatchLine(reply: string | null | undefined): string | null {
-  const lines = (reply ?? '').split(/\r?\n/);
+  const lines = stripMemoryCitationFooter(reply ?? '').split(/\r?\n/);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     if (normalizeForMatch(lines[index]) !== '') return lines[index].trim();
   }

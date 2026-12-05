@@ -14,6 +14,9 @@ import { walkHistoryPages } from './helpers/history-page-tiling';
 import { chunkTranscript } from '../../src/main/retrieval/conversation/transcript-chunker';
 import { changedFilesFromChunkTexts } from '../../src/main/retrieval/change/change-record';
 import { CodexAdapter } from '../../src/main/agent/adapters/codex/codex-adapter';
+import { finalAgentReply } from '../../src/main/agent/shared/agent-reply';
+import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchRowsInCode } from '../../scripts/eval-condition-check.mjs';
 
 describe('patchFilePaths', () => {
   it('names every file an apply_patch hunk touches, in order, once each (apply_patch.lark, 0.163.0)', () => {
@@ -96,6 +99,28 @@ describe('parseCodexTranscript', () => {
   it('returns [] for a missing file', async () => {
     const entries = await parseCodexTranscript(SESSION_ID, path.join(os.tmpdir(), 'codex-missing.jsonl'));
     expect(entries).toEqual([]);
+  });
+
+  it('routes on a verdict in a Codex rollout with a memory citation', async () => {
+    const verdict = 'Verdict: Reverify';
+    const reply = `The head changed.\n\n${verdict}`;
+    const rawReply = [
+      reply, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1-2|note=[synthetic citation]',
+      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    tmpFile = writeFixture([{
+      type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: rawReply }] },
+    }]);
+
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: rawReply }] });
+    const automationReply = finalAgentReply(entries)?.text;
+    expect(automationReply).toBe(reply);
+    expect(matchFinalLine(verdict, automationReply).met).toBe(true);
+
+    const rows = [{ key: 'reverify', finalLine: verdict }];
+    expect(matchRowsInCode(rows, rawReply, matchFinalLine)).toEqual(new Map([['reverify', true]]));
   });
 
   it('skips developer messages and injected user context wrappers', async () => {
