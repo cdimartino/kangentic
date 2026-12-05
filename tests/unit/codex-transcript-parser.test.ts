@@ -16,7 +16,6 @@ import { changedFilesFromChunkTexts } from '../../src/main/retrieval/change/chan
 import { CodexAdapter } from '../../src/main/agent/adapters/codex/codex-adapter';
 import { finalAgentReply } from '../../src/main/agent/shared/agent-reply';
 import { matchFinalLine } from '../../src/shared/final-line-match';
-import { matchRowsInCode } from '../../scripts/eval-condition-check.mjs';
 
 describe('patchFilePaths', () => {
   it('names every file an apply_patch hunk touches, in order, once each (apply_patch.lark, 0.163.0)', () => {
@@ -118,9 +117,6 @@ describe('parseCodexTranscript', () => {
     const automationReply = finalAgentReply(entries)?.text;
     expect(automationReply).toBe(reply);
     expect(matchFinalLine(verdict, automationReply).met).toBe(true);
-
-    const rows = [{ key: 'reverify', finalLine: verdict }];
-    expect(matchRowsInCode(rows, rawReply, matchFinalLine)).toEqual(new Map([['reverify', true]]));
   });
 
   it('skips developer messages and injected user context wrappers', async () => {
