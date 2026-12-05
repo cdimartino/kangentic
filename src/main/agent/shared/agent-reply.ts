@@ -1,4 +1,4 @@
-import { stripMemoryCitationFooter } from '../../../shared/final-line-match';
+import { normalizeMemoryCitationReply } from '../../../shared/final-line-match';
 import type { TranscriptEntry } from '../../../shared/types';
 
 /**
@@ -94,20 +94,19 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
   if (lastIndex < 0) return null;
 
   // The run of assistant entries it ends: the other blocks of the same message.
-  // A new final reply, tool result, user line, or system line ends the run.
+  // A tool result, user line, or system line ends the run.
   let firstIndex = lastIndex;
-  while (firstIndex > 0 && entries[firstIndex - 1].kind === 'assistant') {
-    const entry = entries[firstIndex];
-    if (entry.kind === 'assistant' && entry.startsReply) break;
-    firstIndex -= 1;
-  }
-  const joined = entries
+  while (firstIndex > 0 && entries[firstIndex - 1].kind === 'assistant') firstIndex -= 1;
+  const parts = entries
     .slice(firstIndex, lastIndex + 1)
-    .map(textOf)
-    .filter((part) => part.trim().length > 0)
-    .join('\n\n')
-    .trimEnd();
-  const text = stripMemoryCitationFooter(joined);
+    .filter((entry) => entry.kind === 'assistant')
+    .map((entry) => ({ text: textOf(entry), phase: entry.replyPhase }))
+    .filter((part) => part.text.trim().length > 0);
+  // Commentary can carry its own open fence or verdict. Keep stable answer text across it.
+  const lastCommentary = parts.findLastIndex((part, index) => part.phase === 'commentary' && index < parts.length - 1);
+  const answer = parts.filter((part, index) => index > lastCommentary || part.phase === 'partial_answer')
+    .map((part) => part.text).join('\n\n').trimEnd();
+  const text = normalizeMemoryCitationReply(answer) ?? parts.map((part) => part.text).join('\n\n').trim();
   if (!text) return null;
   const last = entries[lastIndex];
   return { text, uuid: last.uuid, ts: last.ts };

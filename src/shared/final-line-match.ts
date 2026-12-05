@@ -46,6 +46,7 @@
 import type { MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/runtime-macro';
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { parseFragment } from 'parse5';
 import type { BoardAutomationCondition, ColumnAutomation, TextMatchSource } from './types';
 
 /**
@@ -207,8 +208,9 @@ export function normalizeForMatch(text: string): string {
   return spaced(text).trim();
 }
 
-const CITATION_OPEN = '<oai-mem-citation>';
-const CITATION_CLOSE = '</oai-mem-citation>';
+const CITATION_TAG = 'oai-mem-citation';
+const CITATION_OPEN = `<${CITATION_TAG}>`;
+const CITATION_CLOSE = `</${CITATION_TAG}>`;
 const CITATION_SECTIONS_FROM_END = [
   ['<rollout_ids>', '</rollout_ids>'],
   ['<citation_entries>', '</citation_entries>'],
@@ -243,15 +245,21 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
   return fromMarkdown(reply).children.some(({ type, position }) => {
     const start = position?.start.offset;
     const end = position?.end.offset;
-    return start !== undefined && end !== undefined && start <= offset && offset < end
-      && (type === 'code' || (type === 'html' && start < offset));
+    if (start === undefined || end === undefined || offset < start || offset >= end) return false;
+    if (type === 'code') return true;
+    if (type !== 'html' || start === offset) return false;
+
+    // CommonMark can keep text after a closed HTML element in the same block.
+    const fragment = parseFragment(reply.slice(start, end), { sourceCodeLocationInfo: true });
+    return !fragment.childNodes.some((node) => 'tagName' in node && node.tagName === CITATION_TAG
+      && node.sourceCodeLocation?.startOffset === offset - start);
   });
 }
 
-/** Remove complete Codex citation blocks from the end of an assistant reply. */
-export function stripMemoryCitationFooter(reply: string): string {
+/** Normalize a complete terminal citation, preserving literal examples. Null when no footer is present. */
+export function normalizeMemoryCitationReply(reply: string): string | null {
   const trimmed = reply.trimEnd();
-  if (!trimmed.endsWith(CITATION_CLOSE)) return reply;
+  if (!trimmed.endsWith(CITATION_CLOSE)) return null;
 
   const lines = trimmed.split('\n');
   let end = lines.length - 1;
@@ -260,11 +268,15 @@ export function stripMemoryCitationFooter(reply: string): string {
     footerStart = start;
     end = previousNonblankLine(lines, start);
   }
-  if (footerStart === lines.length) return reply;
+  if (footerStart === lines.length) return null;
   let offset = 0;
   for (let index = 0; index < footerStart; index += 1) offset += lines[index].length + 1;
   if (startsInsideLiteralBlock(trimmed, offset)) return reply;
   return lines.slice(0, end + 1).join('\n').trimEnd();
+}
+
+export function stripMemoryCitationFooter(reply: string): string {
+  return normalizeMemoryCitationReply(reply) ?? reply;
 }
 
 /**

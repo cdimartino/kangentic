@@ -171,9 +171,10 @@ function parseCodexRecord(
       entries.push({ kind: 'user', uuid, ts, text });
     } else {
       const leadingWhitespace = Array.isArray(payload.content) ? rawText.slice(0, rawText.length - rawText.trimStart().length) : '';
+      const phase = payload.phase;
       entries.push({
         kind: 'assistant', uuid, ts, model: state.model, blocks: [{ type: 'text', text }],
-        ...(payload.phase === 'final_answer' ? { startsReply: true } : {}),
+        ...(phase === 'commentary' || phase === 'partial_answer' ? { replyPhase: phase } : {}),
         ...(leadingWhitespace ? { replyLeadingWhitespace: leadingWhitespace } : {}),
       });
     }
