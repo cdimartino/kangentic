@@ -213,12 +213,7 @@ const CITATION_SECTIONS_FROM_END = [
   ['<citation_entries>', '</citation_entries>'],
 ] as const;
 const CITATION_TAGS = new Set<string>([CITATION_OPEN, CITATION_CLOSE, ...CITATION_SECTIONS_FROM_END.flat()]);
-const MARKDOWN_CODE_INDENT = /^(?: {4}| {0,3}\t)/;
 const MARKDOWN_FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/;
-
-function isOuterCitationTag(line: string | undefined, tag: string): boolean {
-  return line !== undefined && !MARKDOWN_CODE_INDENT.test(line) && line.trim() === tag;
-}
 
 function previousNonblankLine(lines: readonly string[], index: number): number {
   while (index > 0) {
@@ -230,7 +225,8 @@ function previousNonblankLine(lines: readonly string[], index: number): number {
 
 /** Walk backwards over the ordered sections, stopping at any reserved tag. */
 function citationFooterStart(lines: readonly string[], end: number): number | null {
-  if (!isOuterCitationTag(lines[end], CITATION_CLOSE)) return null;
+  // Flush-left outer tags distinguish the footer from examples inside Markdown lists.
+  if (lines[end]?.trimEnd() !== CITATION_CLOSE) return null;
   let index = previousNonblankLine(lines, end);
   for (const [openingTag, closingTag] of CITATION_SECTIONS_FROM_END) {
     if (lines[index]?.trim() !== closingTag) return null;
@@ -239,7 +235,7 @@ function citationFooterStart(lines: readonly string[], end: number): number | nu
     if (lines[index]?.trim() !== openingTag) return null;
     index = previousNonblankLine(lines, index);
   }
-  return isOuterCitationTag(lines[index], CITATION_OPEN) ? index : null;
+  return lines[index]?.trimEnd() === CITATION_OPEN ? index : null;
 }
 
 function hasOpenMarkdownFence(lines: readonly string[], end: number): boolean {

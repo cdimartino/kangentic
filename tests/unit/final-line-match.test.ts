@@ -162,6 +162,10 @@ describe('terminal Codex memory citations', () => {
     expect(finalMatchLine(`~~~xml\nExample\n~~~~\n${verdict}\n${footer}`)).toBe(verdict);
   });
 
+  it('removes a footer after leaving a list with an unclosed fence', () => {
+    expect(finalMatchLine(`- \`\`\`xml\n  Example\n\n${verdict}\n${footer}`)).toBe(verdict);
+  });
+
   it('ignores a verdict inside the citation and treats a citation-only reply as empty', () => {
     const footerWithVerdict = footer.replace('example.md:1-2|note=[synthetic citation]', verdict);
     expect(matchFinalLine(verdict, `More work remains.\n${footerWithVerdict}`)).toEqual({
@@ -185,6 +189,7 @@ describe('terminal Codex memory citations', () => {
     ['fenced example', `\`\`\`xml\n${footer}\n\`\`\``],
     ['backtick-fenced example through EOF', `\`\`\`xml\n${verdict}\n${footer}`],
     ['tilde-fenced example through EOF after a shorter marker', `~~~~xml\n~~~\n${verdict}\n${footer}`],
+    ['list-fenced example through EOF', `- \`\`\`xml\n  ${verdict}\n${footer.replace(/^/gm, '  ')}`],
     ['four-space-indented example', footer.replace(/^/gm, '    ')],
     ['tab-indented example', footer.replace(/^/gm, '\t')],
     ['inline opening tag', `Example: ${footer}`],
