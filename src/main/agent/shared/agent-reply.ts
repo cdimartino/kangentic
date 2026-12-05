@@ -1,4 +1,4 @@
-import { hasMemoryCitationTail, normalizeMemoryCitationReply } from '../../../shared/agent-final-line-match';
+import { hasMemoryCitationTail, lastWordLine, normalizeMemoryCitationReply } from '../../../shared/agent-final-line-match';
 import type { TranscriptEntry } from '../../../shared/types';
 
 /**
@@ -24,6 +24,8 @@ import type { TranscriptEntry } from '../../../shared/types';
  */
 export interface AgentReply {
   text: string;
+  /** The matching line when joining transcript records could change their Markdown context. */
+  finalLine?: string;
   /** The last entry of the reply, for a caller that wants to tell replies apart. */
   uuid: string;
   ts: number;
@@ -106,7 +108,8 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
     .filter((part) => part.text.trim().length > 0);
   // Earlier records can contain their own Markdown and commentary verdicts.
   const lastCommentary = parts.findLastIndex((part, index) => part.phase === 'commentary' && index < parts.length - 1);
-  const answerStart = Math.max(lastCommentary + 1, parts.findLastIndex((part) => part.phase === 'final_answer'));
+  const lastPartial = parts.findLastIndex((part, index) => part.phase === 'partial_answer' && index < parts.length - 1);
+  const answerStart = Math.max(lastCommentary + 1, lastPartial + 1, parts.findLastIndex((part) => part.phase === 'final_answer'));
   const answer = parts.slice(answerStart).map((part) => part.source).join('\n\n');
   const cleanedAnswer = normalizeMemoryCitationReply(answer);
   let text: string;
@@ -122,5 +125,7 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
   }
   if (!text) return null;
   const last = entries[lastIndex];
-  return { text, uuid: last.uuid, ts: last.ts };
+  // A retained citation-shaped example was already checked at its record boundary.
+  const finalLine = hasMemoryCitationTail(text) ? lastWordLine(text) : null;
+  return { text, uuid: last.uuid, ts: last.ts, ...(finalLine !== null ? { finalLine } : {}) };
 }

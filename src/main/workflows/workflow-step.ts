@@ -25,7 +25,7 @@ import { workflowOfTask } from './workflow-home';
 import { workflowEngineReporter } from './workflow-report';
 import { needsOwnerQuestion } from '../../shared/workflow-needs-owner';
 import { noChangesReason } from '../../shared/workflow-no-changes';
-import { finalMatchLine } from '../../shared/agent-final-line-match';
+import { finalMatchLine, replyText, type FinalLineReply } from '../../shared/agent-final-line-match';
 import { readWorktreeWork } from '../git/worktree-head';
 
 /**
@@ -271,7 +271,7 @@ export async function runWorkflowStep(
     columnId: string;
     signal: AbortSignal;
     /** The agent's final reply: what the turn-end rows already read, or read now. */
-    readAgentReply: () => Promise<string | null>;
+    readAgentReply: () => Promise<FinalLineReply>;
     /**
      * Judge a turn whose end was reported held: only background work it left
      * keeps the session thinking (`SessionManager.isTurnHeldByBackgroundWork`).
@@ -315,7 +315,8 @@ export async function runWorkflowStep(
   if (before === 'newer-turn') return before;
   if (before === 'busy') return;
 
-  const agentReply = await input.readAgentReply();
+  const reply = await input.readAgentReply();
+  const agentReply = replyText(reply);
   if (input.signal.aborted) return;
   const { task, column } = subject;
   const repos = getProjectRepos(context, payload.projectId);
@@ -441,7 +442,7 @@ export async function runWorkflowStep(
   const columns = checked.met ? repos.swimlanes.list() : [];
   // The column's own exit rows outrank the check's yes: a reply none of them
   // moves forward is not done, whatever the check made of it.
-  const exits = checked.met ? stepExitVerdict(column, exitRowsForTask(repos, columns, column, after.task), agentReply) : null;
+  const exits = checked.met ? stepExitVerdict(column, exitRowsForTask(repos, columns, column, after.task), reply) : null;
   const answer = exits && !exits.accepted ? { ...checked, met: false, reason: exits.reason } : checked;
   // The call that gave this answer: a retry's, when the first reply skipped it.
   const answerCallId = answer.callId ?? outcome.callId;
@@ -535,7 +536,7 @@ export async function runWorkflowStep(
     if (stillRunning) {
       record({ met: false, reason: answer.reason, detail: `Not done yet, still working: ${stillRunning}.`, backgroundCallId: answerCallId });
       // The line it was judged on, so a wake that only repeats it pays for no second check.
-      return result('working', answer.reason, { finalLine: finalMatchLine(agentReply) });
+      return result('working', answer.reason, { finalLine: finalMatchLine(reply) });
     }
     if (!agentReply?.trim()) {
       record({ met: false, reason: answer.reason, detail: `Not done yet: ${notDone}`, backgroundCallId: answerCallId });

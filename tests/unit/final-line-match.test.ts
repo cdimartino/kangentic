@@ -198,6 +198,13 @@ describe('terminal Codex memory citations', () => {
     expect(matchFinalLine(verdict, reply).met).toBe(true);
   });
 
+  it('routes after a disclosure closed inline in a later paragraph', () => {
+    const body = `<details>\n<summary>Review context</summary>\n\nThe head changed.</details>\n\n${verdict}`;
+    const reply = `${body}\n${footer}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
   it('removes a repeated terminal footer in one pass', () => {
     const cleaned = stripMemoryCitationFooter(`${verdict}\n${footer}\n\n${footer}`);
     expect(cleaned).toBe(verdict);

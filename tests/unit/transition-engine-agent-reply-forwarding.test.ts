@@ -193,6 +193,18 @@ describe('TransitionEngine forwards the agent reply to the runner', () => {
       expect(runs.listForTask(TASK_ID)[0]).toMatchObject({ status: 'succeeded', final_line_met: true });
     });
 
+    it('uses the captured final line for matching without rewriting the forwarded reply', async () => {
+      const options = groupOptions('Earlier commentary.\n\nVerdict: Ready');
+      const summary = await engine.executeTransition(task, column, 'turn_end', {
+        ...options,
+        agentReplyFinalLine: '</oai-mem-citation>',
+      });
+
+      expect(summary.outcomes[0].status).toBe('skipped');
+      expect(showNotification).not.toHaveBeenCalled();
+      expect(runs.listForTask(TASK_ID)[0].final_line_reason).toContain('</oai-mem-citation>');
+    });
+
     it('skips the row with the turn-end-only reason when the group carries no reply', async () => {
       const summary = await engine.executeTransition(task, column, 'turn_end', groupOptions());
 

@@ -387,6 +387,7 @@ interface AutomationGroupOptions {
   groupBudgetMs?: number;
   /** Turn end only: the agent's final message of the turn, for `{{agentReply}}` and Conditions. */
   agentReply?: string | null;
+  agentReplyFinalLine?: string;
   /** Turn end only: the user's messages in the turn, for a Text match on it (see `RunAutomationsOptions`). */
   userMessage?: UserMessageRead;
   /** Turn end only: whether the turn's agent reports the user's messages (see `RunAutomationsOptions`). */
@@ -590,6 +591,7 @@ export class TransitionEngine {
        * for an enter or exit row, which has none.
        */
       agentReply?: string | null;
+      agentReplyFinalLine?: string;
     },
   ): Promise<AutomationRunSummary> {
     const empty: AutomationRunSummary = { outcomes: [], failures: [], startedAgent: false };
@@ -720,6 +722,7 @@ export class TransitionEngine {
       // A Text match reads it in code. Left undefined, not null, on enter and
       // exit: there is no final message there, rather than one that failed to read.
       agentReply: options.agentReply,
+      agentReplyFinalLine: options.agentReplyFinalLine,
       userMessage: options.userMessage,
       reportsUserMessages: options.reportsUserMessages,
       holdMoves: options.holdMoves,
