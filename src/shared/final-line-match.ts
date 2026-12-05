@@ -45,6 +45,7 @@
  */
 import type { MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/runtime-macro';
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import type { BoardAutomationCondition, ColumnAutomation, TextMatchSource } from './types';
 
 /**
@@ -229,8 +230,6 @@ const CITATION_SECTIONS_FROM_END = [
   ['<citation_entries>', '</citation_entries>'],
 ] as const;
 const CITATION_TAGS = new Set<string>([CITATION_OPEN, CITATION_CLOSE, ...CITATION_SECTIONS_FROM_END.flat()]);
-const MARKDOWN_FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/;
-const MARKDOWN_LIST_MARKER = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?=\S)/;
 
 function previousNonblankLine(lines: readonly string[], index: number): number {
   while (index > 0) {
@@ -255,40 +254,14 @@ function citationFooterStart(lines: readonly string[], end: number): number | nu
   return lines[index]?.trimEnd() === CITATION_OPEN ? index : null;
 }
 
-function hasOpenMarkdownFence(lines: readonly string[], end: number): boolean {
-  const listIndents = [0];
-  let openingFence = '';
-  for (let index = 0; index <= end; index += 1) {
-    const line = lines[index];
-    if (!line.trim()) continue;
-
-    let listIndent = listIndents.at(-1) ?? 0;
-    const indent = line.length - line.trimStart().length;
-    while (indent < listIndent) {
-      listIndents.pop();
-      listIndent = listIndents.at(-1) ?? 0;
-      openingFence = '';
-    }
-    let content = line.slice(listIndent);
-    if (!openingFence) {
-      for (let marker = MARKDOWN_LIST_MARKER.exec(content); marker; marker = MARKDOWN_LIST_MARKER.exec(content)) {
-        listIndent += marker[0].length;
-        listIndents.push(listIndent);
-        content = line.slice(listIndent);
-      }
-    }
-
-    const fence = MARKDOWN_FENCE.exec(content);
-    if (!fence) continue;
-    const [, marker, suffix] = fence;
-    if (!openingFence) {
-      if (marker[0] === '~' || !suffix.includes('`')) openingFence = marker;
-    } else if (marker[0] === openingFence[0] && marker.length >= openingFence.length && /^[ \t]*$/.test(suffix)) {
-      openingFence = '';
-    }
-  }
-  // The candidate footer is flush left, past the end of any list fence.
-  return openingFence !== '' && listIndents.length === 1;
+function startsInsideLiteralBlock(reply: string, offset: number): boolean {
+  // Flush-left tags cannot be inside a list item or block quote's code block.
+  return fromMarkdown(reply).children.some(({ type, position }) => {
+    const start = position?.start.offset;
+    const end = position?.end.offset;
+    return start !== undefined && end !== undefined && start <= offset && offset < end
+      && (type === 'code' || (type === 'html' && start < offset));
+  });
 }
 
 /** Remove complete Codex citation blocks from the end of an assistant reply. */
@@ -298,10 +271,15 @@ export function stripMemoryCitationFooter(reply: string): string {
 
   const lines = trimmed.split('\n');
   let end = lines.length - 1;
+  let footerStart = lines.length;
   for (let start = citationFooterStart(lines, end); start !== null; start = citationFooterStart(lines, end)) {
+    footerStart = start;
     end = previousNonblankLine(lines, start);
   }
-  if (end === lines.length - 1 || hasOpenMarkdownFence(lines, end)) return reply;
+  if (footerStart === lines.length) return reply;
+  let offset = 0;
+  for (let index = 0; index < footerStart; index += 1) offset += lines[index].length + 1;
+  if (startsInsideLiteralBlock(trimmed, offset)) return reply;
   return lines.slice(0, end + 1).join('\n').trimEnd();
 }
 

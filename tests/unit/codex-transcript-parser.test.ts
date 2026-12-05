@@ -141,7 +141,38 @@ describe('parseCodexTranscript', () => {
     expect(matchFinalLine(verdict, rawReply).met).toBe(matches);
     expect(matchFinalLine(verdict, forwarded).met).toBe(matches);
     expect(forwarded).toBe(matches ? body : rawReply);
-    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: rawReply }] });
+    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: rawReply.trim() }] });
+  });
+
+  it('reads a final answer after separate commentary and keeps its own text blocks', async () => {
+    const verdict = 'Verdict: Reverify';
+    const footer = '<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
+    tmpFile = writeFixture([
+      {
+        type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+        payload: { type: 'message', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: 'Example:\n\`\`\`' }] },
+      },
+      {
+        type: 'response_item', timestamp: '2026-06-12T10:00:01Z',
+        payload: { type: 'message', role: 'assistant', phase: 'final_answer', content: [
+          { type: 'output_text', text: 'The head changed.\n\n' },
+          { type: 'output_text', text: `${verdict}\n${footer}` },
+        ] },
+      },
+    ]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const reply = finalAgentReply(entries);
+    expect(reply).toEqual({ text: `The head changed.\n\n${verdict}`, uuid: entries[1].uuid, ts: entries[1].ts });
+    expect(matchFinalLine(verdict, reply?.text).met).toBe(true);
+  });
+
+  it('keeps the established Conversation text for an indented reply without a footer', async () => {
+    tmpFile = writeFixture([{
+      type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '    A paragraph' }] },
+    }]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: 'A paragraph' }] });
   });
 
   it('skips developer messages and injected user context wrappers', async () => {
