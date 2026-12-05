@@ -140,7 +140,7 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
     .map(textOf)
     .filter((part) => part.trim().length > 0)
     .join('\n\n')
-    .trim();
+    .trimEnd();
   const text = stripMemoryCitationFooter(joined);
   if (!text) return null;
   const last = entries[lastIndex];

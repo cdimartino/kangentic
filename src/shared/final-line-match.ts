@@ -230,6 +230,7 @@ const CITATION_SECTIONS_FROM_END = [
 ] as const;
 const CITATION_TAGS = new Set<string>([CITATION_OPEN, CITATION_CLOSE, ...CITATION_SECTIONS_FROM_END.flat()]);
 const MARKDOWN_FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/;
+const MARKDOWN_LIST_MARKER = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?=\S)/;
 
 function previousNonblankLine(lines: readonly string[], index: number): number {
   while (index > 0) {
@@ -255,9 +256,29 @@ function citationFooterStart(lines: readonly string[], end: number): number | nu
 }
 
 function hasOpenMarkdownFence(lines: readonly string[], end: number): boolean {
+  const listIndents = [0];
   let openingFence = '';
   for (let index = 0; index <= end; index += 1) {
-    const fence = MARKDOWN_FENCE.exec(lines[index]);
+    const line = lines[index];
+    if (!line.trim()) continue;
+
+    let listIndent = listIndents.at(-1) ?? 0;
+    const indent = line.length - line.trimStart().length;
+    while (indent < listIndent) {
+      listIndents.pop();
+      listIndent = listIndents.at(-1) ?? 0;
+      openingFence = '';
+    }
+    let content = line.slice(listIndent);
+    if (!openingFence) {
+      for (let marker = MARKDOWN_LIST_MARKER.exec(content); marker; marker = MARKDOWN_LIST_MARKER.exec(content)) {
+        listIndent += marker[0].length;
+        listIndents.push(listIndent);
+        content = line.slice(listIndent);
+      }
+    }
+
+    const fence = MARKDOWN_FENCE.exec(content);
     if (!fence) continue;
     const [, marker, suffix] = fence;
     if (!openingFence) {
@@ -266,7 +287,8 @@ function hasOpenMarkdownFence(lines: readonly string[], end: number): boolean {
       openingFence = '';
     }
   }
-  return openingFence !== '';
+  // The candidate footer is flush left, past the end of any list fence.
+  return openingFence !== '' && listIndents.length === 1;
 }
 
 /** Remove complete Codex citation blocks from the end of an assistant reply. */
