@@ -45,6 +45,12 @@ describe('finalAgentReply', () => {
     ])).toBeNull();
   });
 
+  it('forwards a Markdown example with its indentation intact', () => {
+    const example = citationFooter.replace(/^/gm, '    ');
+    const reply = `Verdict: Ready\n\n${example}`;
+    expect(finalAgentReply([user('go'), assistantText(reply)])?.text).toBe(reply);
+  });
+
   it('returns the last message of the turn, with its line breaks', () => {
     const entries = [
       user('/code-review'),
