@@ -591,7 +591,7 @@ async function holdForOwner(
   readReply: () => Promise<AgentReply | null>,
 ): Promise<ColumnAutomation[]> {
   const held = pending.filter(heldForOwner);
-  if (held.length === 0 || needsOwnerQuestion((await readReply())?.text) === null) return pending;
+  if (held.length === 0 || needsOwnerQuestion(await readReply()) === null) return pending;
   for (const row of held) recordSkipOncePerVisit(runs, row, task.id, visitStartedAt, NEEDS_OWNER_HOLD_REASON);
   console.log(
     `[turn-end] Held ${held.length} message row(s) for task ${task.id.slice(0, 8)} in ${column.name}: `
@@ -816,7 +816,7 @@ async function runPass(context: IpcContext, request: PassRequest): Promise<void>
     // row with no Text match would otherwise message the agent, and a message
     // takes this turn end's step with it (below). The step acts on the line, and
     // rows wait for a turn that does not end on it.
-    const endsTaskUnchanged = stepRuns && noChangesReason((await readReply())?.text) !== null;
+    const endsTaskUnchanged = stepRuns && noChangesReason(await readReply()) !== null;
     // Off a workflow, a reply that ends on `Needs owner:` holds the rows that
     // would nudge the agent, so no message asks it to go on and the stop check
     // below records the stop. Gated on `judgesStop`, as that check is, so a
@@ -957,7 +957,7 @@ async function settleHeldMove(
     const reply = await readAgentReply(payload, sessionRepo);
     if (controller.signal.aborted) return 'handled';
     clearHeldMove(task.id);
-    if (needsOwnerQuestion(reply?.text) !== null) return 'judge';
+    if (needsOwnerQuestion(reply) !== null) return 'judge';
     console.log(`[turn-end] Running task ${task.id.slice(0, 8)}'s held move in ${column.name}: the background work that held it has ended.`);
     try {
       if (heldMove.kind !== 'row') {

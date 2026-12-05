@@ -9010,7 +9010,7 @@ export type TranscriptEntry =
   // conversation. Absent when the agent/turn reported no usage.
   // Reply metadata keeps message phases and indentation that the display
   // text does not carry. Agents that emit separate text blocks leave it unset.
-  | { kind: 'assistant'; uuid: string; ts: number; tsPrecision?: TranscriptTimestampPrecision; model?: string; agentName?: string; usage?: TranscriptTurnUsage; blocks: TranscriptBlock[]; origin?: TranscriptEntryOrigin; replyPhase?: 'commentary' | 'partial_answer' | 'final_answer'; replyLeadingWhitespace?: string }
+  | { kind: 'assistant'; uuid: string; ts: number; tsPrecision?: TranscriptTimestampPrecision; model?: string; agentName?: string; usage?: TranscriptTurnUsage; blocks: TranscriptBlock[]; origin?: TranscriptEntryOrigin; replyPhase?: 'commentary' | 'partial_answer' | 'final_answer' | 'unphased'; replyLeadingWhitespace?: string }
   // approval: who let the call run, where the agent records it: 'automatic' for
   // a hook (Kangentic's plan approval), 'user' for the person. Absent when the
   // agent records nothing, or a rule or mode allowed it.

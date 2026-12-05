@@ -43,18 +43,28 @@ type MarkdownNode = {
 
 function startsInsideLiteralBlock(reply: string, offset: number): boolean {
   const htmlBeforeFooter: string[] = [];
-  const pending: MarkdownNode[] = [...fromMarkdown(reply).children].reverse();
-  // Flush-left tags cannot be inside a list item or block quote's code block.
-  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+  const pending: Array<{ node: MarkdownNode; inContainer: boolean }> = fromMarkdown(reply).children
+    .map((node) => ({ node, inContainer: false })).reverse();
+  for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
+    const { node, inContainer } = entry;
     const { type, position, children } = node;
     const start = position?.start.offset;
     const end = position?.end.offset;
     if (start === undefined || end === undefined || start >= offset) continue;
-    if (type === 'code' && offset < end) return true;
-    if (type === 'html') htmlBeforeFooter.push(reply.slice(start, Math.min(offset, end)));
-    // Inline HTML can close a disclosure even when Markdown split it into blocks.
-    if (children && type !== 'list' && type !== 'blockquote') {
-      for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]);
+    if (type === 'code' && !inContainer && offset < end) return true;
+    if (type === 'html') {
+      const html = reply.slice(start, Math.min(offset, end));
+      // A JSX example can close itself even though an HTML parser ignores the slash.
+      const selfClosingTag = /^<[a-z][\w.:-]*(?:\s[^<>]*)?\/>$/i.test(html.trim());
+      // HTML opened in a Markdown container cannot enclose the flush-left footer.
+      // A closing tag inside the container can still close HTML opened before it.
+      if (!selfClosingTag && (!inContainer || html.trimStart().startsWith('</'))) htmlBeforeFooter.push(html);
+    }
+    if (children) {
+      const childInContainer = inContainer || type === 'list' || type === 'blockquote';
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        pending.push({ node: children[index], inContainer: childInContainer });
+      }
     }
   }
   if (htmlBeforeFooter.length === 0) return false;

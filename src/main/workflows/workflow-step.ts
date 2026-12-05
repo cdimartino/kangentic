@@ -370,7 +370,7 @@ export async function runWorkflowStep(
   // The agent's own word that only the owner can settle it: the one wait that
   // stops a workflow task and notifies the owner. Read in code, so it costs no
   // check and no check can overrule it.
-  const ownerQuestion = needsOwnerQuestion(agentReply);
+  const ownerQuestion = needsOwnerQuestion(reply);
   if (ownerQuestion !== null) {
     // The reply read can take a while: a turn the user started meanwhile, a
     // move or a Pause owns what happens next, as after a check.
@@ -384,7 +384,7 @@ export async function runWorkflowStep(
 
   // The agent's word that the task needs no change, read in code as the owner
   // line is. It stands only if the branch agrees, and no check can overrule it.
-  const noChangesWhy = noChangesReason(agentReply)
+  const noChangesWhy = noChangesReason(reply)
     ?? (input.releaseHeldMove === 'no-changes' ? HELD_NO_CHANGES_RELEASED_REASON : null);
   if (noChangesWhy !== null) {
     const blocker = await noChangesBlocker(context, projectPath, task);

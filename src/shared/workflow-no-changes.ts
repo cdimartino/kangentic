@@ -1,4 +1,4 @@
-import { finalMatchLine } from './agent-final-line-match';
+import { finalMatchLine, type FinalLineReply } from './agent-final-line-match';
 import { normalizeForMatch } from './final-line-match';
 
 /**
@@ -41,7 +41,7 @@ const NO_CHANGES_LABEL_PATTERN = /no[\s*_`~-]+changes?[\s*_`~-]+needed[\s*_`~]*(
  * text after the label, as written. Null when the reply does not end on the
  * line, or the line gives no reason.
  */
-export function noChangesReason(reply: string | null | undefined): string | null {
+export function noChangesReason(reply: FinalLineReply): string | null {
   const line = finalMatchLine(reply);
   if (line === null) return null;
   const label = NO_CHANGES_LABEL_PATTERN.exec(line);
