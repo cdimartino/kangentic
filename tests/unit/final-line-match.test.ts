@@ -153,6 +153,11 @@ describe('terminal Codex memory citations', () => {
     expect(matchFinalLine(verdict, reply)).toEqual({ met: true, reason: `The final line reads "${verdict}".` });
   });
 
+  it('reads the verdict before a citation with blank lines between required tags', () => {
+    const spacedFooter = footer.replaceAll('>\n<', '>\n  \n<');
+    expect(finalMatchLine(`${verdict}\n\n${spacedFooter}`)).toBe(verdict);
+  });
+
   it('ignores a verdict inside the citation and treats a citation-only reply as empty', () => {
     const footerWithVerdict = footer.replace('example.md:1-2|note=[synthetic citation]', verdict);
     expect(matchFinalLine(verdict, `More work remains.\n${footerWithVerdict}`)).toEqual({
@@ -174,6 +179,8 @@ describe('terminal Codex memory citations', () => {
     ['nested reserved tag', footer.replace('example.md:1-2|note=[synthetic citation]', '<oai-mem-citation>')],
     ['nonterminal block', `${footer}\nMore work remains.`],
     ['fenced example', `\`\`\`xml\n${footer}\n\`\`\``],
+    ['four-space-indented example', footer.replace(/^/gm, '    ')],
+    ['tab-indented example', footer.replace(/^/gm, '\t')],
     ['inline opening tag', `Example: ${footer}`],
   ])('preserves a %s', (_shape, text) => {
     const reply = `${verdict}\n\n${text}`;

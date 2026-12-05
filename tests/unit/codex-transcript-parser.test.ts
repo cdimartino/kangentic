@@ -100,12 +100,12 @@ describe('parseCodexTranscript', () => {
     expect(entries).toEqual([]);
   });
 
-  it('routes on a verdict in a Codex rollout with a memory citation', async () => {
+  it('routes on a verdict in a Codex rollout with a blank line between citation sections', async () => {
     const verdict = 'Verdict: Reverify';
     const reply = `The head changed.\n\n${verdict}`;
     const rawReply = [
       reply, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1-2|note=[synthetic citation]',
-      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+      '</citation_entries>', '', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
     ].join('\n');
     tmpFile = writeFixture([{
       type: 'response_item', timestamp: '2026-06-12T10:00:00Z',

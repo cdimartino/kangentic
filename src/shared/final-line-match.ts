@@ -229,19 +229,32 @@ const CITATION_SECTIONS_FROM_END = [
   ['<citation_entries>', '</citation_entries>'],
 ] as const;
 const CITATION_TAGS = new Set<string>([CITATION_OPEN, CITATION_CLOSE, ...CITATION_SECTIONS_FROM_END.flat()]);
+const MARKDOWN_CODE_INDENT = /^(?: {4}| {0,3}\t)/;
+
+function isCitationTag(line: string | undefined, tag: string): boolean {
+  return line !== undefined && !MARKDOWN_CODE_INDENT.test(line) && line.trim() === tag;
+}
+
+function previousNonblankLine(lines: readonly string[], index: number): number {
+  while (index > 0) {
+    index -= 1;
+    if (lines[index].trim() !== '') return index;
+  }
+  return -1;
+}
 
 /** Walk backwards over the ordered sections, stopping at any reserved tag. */
 function citationFooterStart(lines: readonly string[], end: number): number | null {
-  if (lines[end]?.trim() !== CITATION_CLOSE) return null;
-  let index = end - 1;
+  if (!isCitationTag(lines[end], CITATION_CLOSE)) return null;
+  let index = previousNonblankLine(lines, end);
   for (const [openingTag, closingTag] of CITATION_SECTIONS_FROM_END) {
-    if (lines[index]?.trim() !== closingTag) return null;
+    if (!isCitationTag(lines[index], closingTag)) return null;
     index -= 1;
     while (index >= 0 && !CITATION_TAGS.has(lines[index].trim())) index -= 1;
-    if (lines[index]?.trim() !== openingTag) return null;
-    index -= 1;
+    if (!isCitationTag(lines[index], openingTag)) return null;
+    index = previousNonblankLine(lines, index);
   }
-  return lines[index]?.trim() === CITATION_OPEN ? index : null;
+  return isCitationTag(lines[index], CITATION_OPEN) ? index : null;
 }
 
 /** Remove complete Codex citation blocks from the end of an assistant reply. */
@@ -252,8 +265,7 @@ export function stripMemoryCitationFooter(reply: string): string {
   const lines = trimmed.split('\n');
   let end = lines.length - 1;
   for (let start = citationFooterStart(lines, end); start !== null; start = citationFooterStart(lines, end)) {
-    end = start - 1;
-    while (end >= 0 && lines[end].trim() === '') end -= 1;
+    end = previousNonblankLine(lines, start);
   }
   return end === lines.length - 1 ? reply : lines.slice(0, end + 1).join('\n').trimEnd();
 }
