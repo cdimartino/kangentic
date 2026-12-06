@@ -177,6 +177,8 @@ describe('transcript.finalReply', () => {
       ['review-example', '<review-example mode="inline">nested sample</review-example>'],
       ['review-example', '<review-example>nested sample</review-example>'],
       ['example', '<example>nested sample</example>'],
+      ['review-example', '<review-example>Nested sample\n  - </review-example>'],
+      ['review-example', '<review-example>Nested sample\n  > </review-example>'],
     ].map(([tag, nested]) => ({
       name: `a display-warmed ${tag} element with a nested pair inside a list`, displayFirst: true,
       answer: [

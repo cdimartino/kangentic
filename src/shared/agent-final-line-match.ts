@@ -117,15 +117,15 @@ function outerClosingTags(text: string): string {
 type InlinePlaceholder = { text: string };
 type HtmlScope = Array<string | HtmlScope | InlinePlaceholder>;
 
-function pairedInlineTags(scope: HtmlScope): Set<InlinePlaceholder> {
+function pairedInlineTags(scope: HtmlScope, projected: ReadonlyMap<HtmlScope, string>): Set<InlinePlaceholder> {
   const paired = new Set<InlinePlaceholder>();
   if (!scope.some((part) => typeof part === 'object' && !Array.isArray(part))) return paired;
 
   const candidates = new Map<number, InlinePlaceholder>();
   let offset = 0;
-  const directHtml = scope.map((part) => {
-    // A child scope's projected closes cannot pair an inline opener here.
-    const text = typeof part === 'string' ? part : Array.isArray(part) ? '<div></div>' : part.text;
+  const htmlWithCandidates = scope.map((part) => {
+    // Use the same child closers as the final parse so they can match a local opener before escaping.
+    const text = typeof part === 'string' ? part : Array.isArray(part) ? projected.get(part) ?? '' : part.text;
     if (typeof part === 'object' && !Array.isArray(part)) candidates.set(offset, part);
     offset += text.length + 1;
     return text;
@@ -142,7 +142,7 @@ function pairedInlineTags(scope: HtmlScope): Set<InlinePlaceholder> {
       },
     },
   });
-  parser.tokenizer.write(directHtml, true);
+  parser.tokenizer.write(htmlWithCandidates, true);
   return paired;
 }
 
@@ -186,7 +186,7 @@ function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly 
   // Only explicit, locally unmatched closes can affect HTML outside a Markdown container.
   const projected = new Map<HtmlScope, string>();
   for (const scope of scopes.reverse()) {
-    const paired = pairedInlineTags(scope);
+    const paired = pairedInlineTags(scope, projected);
     const text = scope.map((part) => {
       if (typeof part === 'string') return part;
       if (Array.isArray(part)) return projected.get(part) ?? '';

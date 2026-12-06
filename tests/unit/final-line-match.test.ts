@@ -249,7 +249,9 @@ describe('terminal Codex memory citations', () => {
     ['review-example', '<review-example mode="inline">nested sample</review-example>'],
     ['review-example', '<review-example>nested sample</review-example>'],
     ['example', '<example>nested sample</example>'],
-  ])('does not close an outer %s element from a nested pair in a list', (tag, nested) => {
+    ['review-example', '<review-example>Nested sample\n  - </review-example>'],
+    ['review-example', '<review-example>Nested sample\n  > </review-example>'],
+  ])('preserves an outer %s element around the list example %j', (tag, nested) => {
     const reply = [
       `<${tag} mode="routing">`,
       `- ${nested}`,
