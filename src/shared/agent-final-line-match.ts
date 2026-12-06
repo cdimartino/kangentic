@@ -102,8 +102,8 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
     if (type === 'html') {
       const text = scope !== root && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
       scope.push(text);
-    } else if (end <= offset && (type === 'paragraph' || type === 'heading' || type === 'code' || type === 'thematicBreak')) {
-      // These rendered blocks implicitly end an open HTML paragraph.
+    } else if (type === 'paragraph' || (end <= offset && (type === 'heading' || type === 'code' || type === 'thematicBreak'))) {
+      // A Markdown paragraph starts a new block even when its AST includes the footer.
       scope.push('<div></div>');
     }
     if (children) {
@@ -136,6 +136,12 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
 
 export function hasMemoryCitationTail(reply: string): boolean {
   return reply.trimEnd().endsWith(CITATION_CLOSE);
+}
+
+export function hasCompleteMemoryCitationTail(reply: string): boolean {
+  if (!hasMemoryCitationTail(reply)) return false;
+  const lines = reply.trimEnd().split('\n');
+  return citationFooterStart(lines, lines.length - 1) !== null;
 }
 
 /** Return the reply with its terminal citation removed, or null if nothing was removed. */

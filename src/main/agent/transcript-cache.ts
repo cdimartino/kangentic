@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import type { TranscriptEntry } from '../../shared/types';
-import { hasMemoryCitationTail } from '../../shared/agent-final-line-match';
+import { hasCompleteMemoryCitationTail, hasMemoryCitationTail } from '../../shared/agent-final-line-match';
 import { touchBounded } from './shared/bounded-lru';
 import { timeSyncWork } from '../diagnostics/event-loop-lag';
 import { parseWindowBytes } from './shared/transcript-truncation';
@@ -49,9 +49,10 @@ export function clampSpan(text: string): string {
   return `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]`;
 }
 
-function hasOversizedCitationSpan(entry: TranscriptEntry): boolean {
+function hasOversizedCitationSpan(entry: TranscriptEntry, isLast: boolean): boolean {
+  const hasCitationTail = isLast ? hasMemoryCitationTail : hasCompleteMemoryCitationTail;
   return entry.kind === 'assistant' && entry.blocks.some((block) => (
-    block.type === 'text' && block.text.length > MAX_SPAN_CHARS && hasMemoryCitationTail(block.text)
+    block.type === 'text' && block.text.length > MAX_SPAN_CHARS && hasCitationTail(block.text)
   ));
 }
 
@@ -183,8 +184,8 @@ export async function getCachedTranscript(
   const parsed = await parse();
   const truncatedEntries = timeSyncWork('transcript:truncate', () => truncateEntries(parsed.entries));
   // Keep raw citation candidates only in the final reply so the display cap cannot cut their footer.
-  const replyEntries = finalAgentReplyEntries(parsed.entries).map((entry) => (
-    hasOversizedCitationSpan(entry) ? entry : clampEntry(entry)
+  const replyEntries = finalAgentReplyEntries(parsed.entries).map((entry, index, entries) => (
+    hasOversizedCitationSpan(entry, index === entries.length - 1) ? entry : clampEntry(entry)
   ));
 
   let totalPosition = parsed.totalPosition;

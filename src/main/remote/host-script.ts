@@ -17,7 +17,7 @@
  * board is POSIX, and a host's fish or nushell would not run it.
  */
 
-import { StringDecoder } from 'node:string_decoder';
+import { clipScriptReply, SCRIPT_REPLY_VARIABLE } from '../shared/script-reply';
 import { agentPathsForProjectPath } from './host-paths';
 import { hostAccessFor } from './host-transfer';
 import type { HostCommandResult } from './protocol/messages';
@@ -44,17 +44,7 @@ export interface HostScriptResult extends HostCommandResult {
 
 export type HostScriptRunner = (run: HostScriptRun) => Promise<HostScriptResult>;
 
-const AGENT_REPLY_VARIABLE = 'KANGENTIC_AGENT_REPLY';
-const MAX_AGENT_REPLY_BYTES = MAX_VARIABLE_BYTES - Buffer.byteLength(AGENT_REPLY_VARIABLE);
-
-function clipAgentReply(text: string): string {
-  if (Buffer.byteLength(text) <= MAX_AGENT_REPLY_BYTES) return text;
-
-  const markerBytes = Buffer.byteLength(`\n[truncated ${text.length} chars]`);
-  const leadingBytes = Buffer.from(text.slice(0, MAX_AGENT_REPLY_BYTES + 1)).subarray(0, MAX_AGENT_REPLY_BYTES - markerBytes);
-  const prefix = new StringDecoder('utf8').write(leadingBytes);
-  return `${prefix}\n[truncated ${text.length - prefix.length} chars]`;
-}
+const MAX_AGENT_REPLY_BYTES = MAX_VARIABLE_BYTES - Buffer.byteLength(SCRIPT_REPLY_VARIABLE);
 
 /** The variables that fit, smallest first so one long value costs only itself, and the names of the rest. */
 export function boundedHostEnvironment(environment: Record<string, string>): { fits: Record<string, string>; omitted: string[] } {
@@ -63,7 +53,7 @@ export function boundedHostEnvironment(environment: Record<string, string>): { f
   let total = 0;
   const bySize = Object.entries(environment)
     .map(([name, text]) => {
-      const value = name === AGENT_REPLY_VARIABLE ? clipAgentReply(text) : text;
+      const value = name === SCRIPT_REPLY_VARIABLE ? clipScriptReply(text, MAX_AGENT_REPLY_BYTES) : text;
       return { name, value, bytes: Buffer.byteLength(name) + Buffer.byteLength(value) };
     })
     .sort((left, right) => left.bytes - right.bytes);
