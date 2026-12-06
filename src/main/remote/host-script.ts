@@ -18,14 +18,12 @@
 
 import { agentPathsForProjectPath } from './host-paths';
 import { hostAccessFor } from './host-transfer';
-import type { HostCommandResult } from './protocol/messages';
+import { MAX_HOST_SCRIPT_VARIABLE_BYTES, type HostCommandResult } from './protocol/messages';
 import { RefusalError } from '../../shared/refusal';
 
 /** The script is `$1`, an argument and never part of this text. */
 const WRAPPER = 'sh -c "$1" kangentic-script </dev/null >/dev/null 2>&1';
 
-/** Past this one variable is left out, well inside the kernel's 128 KiB and the frame. */
-const MAX_VARIABLE_BYTES = 32 * 1024;
 /** All of them together, leaving a frame's 256 KiB room for the script and the envelope. */
 const MAX_ENVIRONMENT_BYTES = 128 * 1024;
 
@@ -51,7 +49,7 @@ export function boundedHostEnvironment(environment: Record<string, string>): { f
     .map(([name, value]) => ({ name, value, bytes: Buffer.byteLength(name) + Buffer.byteLength(value) }))
     .sort((left, right) => left.bytes - right.bytes);
   for (const { name, value, bytes } of bySize) {
-    if (bytes > MAX_VARIABLE_BYTES || total + bytes > MAX_ENVIRONMENT_BYTES) {
+    if (bytes > MAX_HOST_SCRIPT_VARIABLE_BYTES || total + bytes > MAX_ENVIRONMENT_BYTES) {
       omitted.push(name);
       continue;
     }

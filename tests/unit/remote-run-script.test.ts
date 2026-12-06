@@ -8,6 +8,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
+import { readFinalReply } from '../../src/main/agent/message-trail-read';
+import { MAX_SPAN_CHARS, resetForTests } from '../../src/main/agent/transcript-cache';
+import { finalMatchLine, matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 import { runHostCommand } from '../../src/main/remote/helper/host-command';
@@ -30,6 +34,7 @@ function access(runCommand: (request: HostCommandRequest) => Promise<HostCommand
 afterEach(() => {
   setRemoteProjectLookup(null);
   setHostAccessLookup(null);
+  resetForTests();
 });
 
 describe('a script on a remote project', () => {
@@ -95,6 +100,51 @@ describe('a script on a remote project', () => {
     );
 
     expect(result.detail).toContain('KANGENTIC_AGENT_REPLY');
+  });
+
+  it.each([true, false])('bounds a cached reply for SSH without changing its match line (complete footer: %s)', async (complete) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cached-remote-reply-'));
+    try {
+      const verdict = 'Verdict: Reverify';
+      const answer = `Review summary: ${'€'.repeat(38_000)}\n${verdict}`;
+      const footer = complete
+        ? '<oai-mem-citation>\n<citation_entries>\nexample.md:1|note=[synthetic citation]\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>'
+        : '</oai-mem-citation>';
+      const file = path.join(directory, 'rollout.jsonl');
+      fs.writeFileSync(file, JSON.stringify({
+        timestamp: '2026-06-12T10:00:00Z',
+        type: 'response_item',
+        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `${answer}\n${footer}` }] },
+      }) + '\n');
+      const facts = { sessionType: 'codex_agent', agentSessionId: 'long-script-answer', cwd: directory };
+      const parseTranscript = vi.fn(async () => ({
+        entries: await parseCodexTranscript(facts.agentSessionId, file),
+        sourcePath: file,
+      }));
+      const adapter = { parseTranscript };
+      await readFinalReply(adapter, facts);
+      const reply = await readFinalReply(adapter, facts);
+      expect(parseTranscript).toHaveBeenCalledTimes(1);
+      expect(finalMatchLine(reply)).toBe(complete ? verdict : '</oai-mem-citation>');
+      expect(matchFinalLine(verdict, reply).met).toBe(complete);
+
+      let environmentReply: string | undefined;
+      setHostAccessLookup(() => access(async (request) => {
+        environmentReply = request.env?.KANGENTIC_AGENT_REPLY;
+        return { code: environmentReply ? 0 : 1, stdout: '', stderr: '', timedOut: false };
+      }));
+      const result = await runScriptAdapter.execute(
+        { script: 'test -n "$KANGENTIC_AGENT_REPLY"' },
+        contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, { agentReply: reply?.text ?? '' }),
+      );
+      expect(result.detail).toBe('exit 0 on the host');
+      expect(environmentReply).toMatch(/^Review summary: €+\n\[truncated \d+ chars\]$/);
+      expect(Buffer.byteLength(environmentReply ?? '') + Buffer.byteLength('KANGENTIC_AGENT_REPLY')).toBeLessThanOrEqual(32 * 1024);
+      expect(reply?.text.length).toBeLessThanOrEqual(MAX_SPAN_CHARS + 32);
+      expect(environmentReply).not.toMatch(/oai-mem-citation|citation_entries|synthetic citation/);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('reads a host with no connection as a failure, never a pass', async () => {

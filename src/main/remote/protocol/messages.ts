@@ -17,6 +17,9 @@ import type { PtyHostCommand, PtyHostError, PtyHostEvent, PtyHostMethod, PtyHost
 import type { FromPtyHostPortMessage, ToPtyHostPortMessage } from '../../../shared/pty-port-protocol';
 import type { ExitSequenceStep } from '../../../shared/types';
 
+/** Maximum combined name and value bytes for one remote script environment entry. */
+export const MAX_HOST_SCRIPT_VARIABLE_BYTES = 32 * 1024;
+
 /** One PTY the helper holds, as the link needs it to rebuild its own state. */
 export interface HelperSessionRecord {
   sessionId: string;
