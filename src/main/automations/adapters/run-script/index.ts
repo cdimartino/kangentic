@@ -2,9 +2,9 @@ import { AUTOMATION_MANIFEST, DEFAULT_SCRIPT_TIMEOUT_MINUTES } from '../../../..
 import type { AutomationConfig } from '../../../../shared/types';
 import { describeAutomation } from '../../../../shared/automation-describe';
 import { englishI18n } from '../../../../shared/i18n/english';
-import { resolveScriptInvocation, scriptInvocationFits } from '../../../pty/spawn/script-invocation';
+import { localScriptArgumentLimit, resolveScriptInvocation, scriptInvocationFits, type ScriptInvocation } from '../../../pty/spawn/script-invocation';
 import { interpolateAutomationConfig } from '../../interpolate-config';
-import { resolveShellLaunch } from '../../../pty/spawn/shell-launch';
+import { findExecutableSpawnHelper, resolveShellLaunch } from '../../../pty/spawn/shell-launch';
 import { childProcessEnv } from '../../../shared/child-env';
 import { clipScriptReply, LOCAL_SCRIPT_REPLY_BYTES } from '../../../shared/script-reply';
 import { childHasExited, killChildTreeByPid } from '../../../shared/child-tree-stop';
@@ -63,10 +63,23 @@ export const runScriptAdapter: AutomationAdapter = {
     // The SAME shell the user's terminals run, in its non-interactive form, so
     // a script behaves the way it does when they test it by hand.
     const shell = await context.sessionHost.getShell();
-    const fits = (candidate: string): boolean => scriptInvocationFits(resolveScriptInvocation(shell, candidate.trim()));
-    const { exe, args, windowsVerbatimArguments } = resolveScriptInvocation(shell, fits(script) ? script : render(fits));
+    const env = childProcessEnv(scriptEnvironment(context, true));
+    // Count the spawn-helper's argv on macOS. The helper execs the shell in place.
+    const helper = process.platform === 'darwin' ? findExecutableSpawnHelper() : null;
+    const invocationOf = (candidate: string): ScriptInvocation => {
+      const invocation = resolveScriptInvocation(shell, candidate.trim());
+      const launch = resolveShellLaunch({ file: invocation.exe, args: invocation.args }, () => helper);
+      return { ...invocation, exe: launch.file, args: launch.args };
+    };
+    let invocation = invocationOf(script);
+    if (context.templateVars.agentReply && config.script?.includes('{{agentReply}}')) {
+      const argumentLimit = await localScriptArgumentLimit(env);
+      if (!scriptInvocationFits(invocation, argumentLimit)) {
+        invocation = invocationOf(render((candidate) => scriptInvocationFits(invocationOf(candidate), argumentLimit)));
+      }
+    }
 
-    const exitCode = await runToCompletion({ exe, args, windowsVerbatimArguments, context, timeoutMs });
+    const exitCode = await runToCompletion({ ...invocation, env, context, timeoutMs });
     if (exitCode !== 0) {
       // The script's own answer, so the classified error: a plain Error here
       // reported every failing user script as a defect (Sentry DESKTOP-49).
@@ -156,10 +169,11 @@ function runToCompletion(options: {
   exe: string;
   args: string[];
   windowsVerbatimArguments?: boolean;
+  env: Record<string, string>;
   context: AutomationContext;
   timeoutMs: number;
 }): Promise<number> {
-  const { exe, args, windowsVerbatimArguments, context, timeoutMs } = options;
+  const { exe, args, windowsVerbatimArguments, env, context, timeoutMs } = options;
 
   return new Promise<number>((resolve, reject) => {
     // The move may have been superseded while `execute` asked for the shell,
@@ -169,18 +183,14 @@ function runToCompletion(options: {
       reject(supersededError(context.signal));
       return;
     }
-    // On macOS this runs the shell through the spawn-helper, so nothing the
-    // script starts holds Crashpad's exception port. The pid stays the shell's,
-    // which the group kill below relies on.
-    const launch = resolveShellLaunch({ file: exe, args });
     // Started in the pty host, never on this thread (`spawnOffMain`): on Windows
     // the start is a CreateProcess that holds whichever thread makes it. No
     // shell: the invocation is already `<shell> -c <script>`, and letting Node
     // add a second one would re-parse the script through cmd.exe.
-    const run = spawnOffMain(launch.file, launch.args, {
+    const run = spawnOffMain(exe, args, {
       cwd: context.cwd,
       // A script can start anything, so no Crashpad pipe name (child-env.ts).
-      env: childProcessEnv(scriptEnvironment(context, true)),
+      env,
       // Nothing reads the output, and an unread pipe fills and blocks a chatty
       // script. `ignore` closes stdin too, so a script that prompts fails fast
       // instead of waiting out its whole budget.
