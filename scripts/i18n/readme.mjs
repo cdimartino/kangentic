@@ -46,6 +46,7 @@ export const README_KEEP = [
   'GitHub Copilot CLI',
   'Goose CLI',
   'Grok Build',
+  'Hermes Agent',
   'Kimi Code',
   'Warp (Oz CLI)',
   'Claude Desktop',

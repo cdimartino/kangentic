@@ -1758,6 +1758,8 @@ export function useTerminal(options: UseTerminalOptions) {
     activateUnicode11(terminal);
     // Before any write: the mount replay re-parses the agent's boot query.
     swallowXtversionQuery(terminal);
+    // A late OSC 11 reply can become prompt text. Leave background color changes to xterm.
+    terminal.parser.registerOscHandler(11, (data) => data === '?');
 
     searchAddonRef.current = loadSearchAddon(terminal, findResultListenersRef.current);
     terminal.buffer.onBufferChange(() => {

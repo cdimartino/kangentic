@@ -1,10 +1,8 @@
 /**
- * The renderer terminal sends no XTVERSION or color-scheme reply into the PTY.
- * `useTerminal` swallows the first and turns the second off
- * (src/renderer/utils/terminal-query-replies.ts says why).
+ * The renderer terminal suppresses version, color-scheme and OSC 11 startup
+ * replies.
  *
- * The color-scheme reply comes from the browser core alone, so the unit tier's
- * headless terminal cannot show it; this spec runs the real browser bundle and
+ * The color replies come from the browser core alone. This spec runs the real browser bundle and
  * reads what the terminal wrote back through the mock's sessions.write log.
  * A device-attributes query is both the positive control (replies do reach the
  * log) and the fence (its reply means every query before it in the same chunk
@@ -29,7 +27,7 @@ function countDeviceAttributeReplies(written: string): number {
   return [...written.matchAll(DEVICE_ATTRIBUTES_REPLY)].length;
 }
 
-test('the terminal answers device attributes but not XTVERSION or the color-scheme query', async () => {
+test('the terminal answers device attributes without sending version or startup color replies', async () => {
   const { browser, page } = await launchWithTransientTerminal({
     projectId: 'proj-query-replies',
     projectName: 'Query Replies Project',
@@ -46,7 +44,9 @@ test('the terminal answers device attributes but not XTVERSION or the color-sche
     }, { timeout: 10000, intervals: [250] }).toBeGreaterThan(0);
 
     const fenceRepliesBefore = countDeviceAttributeReplies(await writtenToSession(page, TRANSIENT_SESSION_ID));
-    await fireSessionData(page, TRANSIENT_SESSION_ID, `\x1b[>q\x1b[>0q\x1b[?996n${DEVICE_ATTRIBUTES_QUERY}`);
+    // Hermes sends OSC 11 followed by DA1. Cover ST and BEL terminators.
+    const suppressedQueries = '\x1b[>q\x1b[>0q\x1b[?996n\x1b]11;?\x1b\\\x1b]11;?\x07';
+    await fireSessionData(page, TRANSIENT_SESSION_ID, suppressedQueries + DEVICE_ATTRIBUTES_QUERY);
     await expect.poll(
       async () => countDeviceAttributeReplies(await writtenToSession(page, TRANSIENT_SESSION_ID)),
       { timeout: 5000 },
@@ -57,6 +57,7 @@ test('the terminal answers device attributes but not XTVERSION or the color-sche
     expect(written).not.toContain('>|xterm.js(');
     // The color-scheme reply: CSI ? 997 ; 1 n (dark) or ; 2 n (light).
     expect(written).not.toContain('\x1b[?997;');
+    expect(written).not.toContain('\x1b]11;rgb:');
   } finally {
     await browser.close();
   }

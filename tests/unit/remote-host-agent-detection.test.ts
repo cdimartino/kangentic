@@ -166,9 +166,18 @@ describe('the inventory for a remote project', () => {
     expect(claude).toMatchObject({ found: true, hostId: 'host-a', hostStatus: 'found', path: 'claude', version: '2.1.80' });
     // The model list and auth come from running the CLI here, so a host's agents carry none.
     expect(claude?.capabilities).toBeUndefined();
-    expect(agents.filter((entry) => entry.name !== 'claude').every((entry) => entry.found === false && entry.hostStatus === 'missing')).toBe(true);
+    for (const entry of agents.filter(({ name }) => name !== 'claude')) {
+      const supported = !!agentRegistry.getOrThrow(entry.name).remoteCliName;
+      expect(entry).toMatchObject(supported
+        ? { found: false, hostStatus: 'missing' }
+        : { found: false, unsupportedOnHost: true });
+    }
     expect(agents.every((entry) => entry.hostId === 'host-a')).toBe(true);
-    expect(probe).toHaveBeenCalledTimes(agentRegistry.list().length);
+    const hostCliNames = agentRegistry.list().flatMap((name) => {
+      const cliName = agentRegistry.getOrThrow(name).remoteCliName;
+      return cliName ? [cliName] : [];
+    });
+    expect(probe.mock.calls.map(([name]) => name).sort()).toEqual(hostCliNames.sort());
     expect(detect).not.toHaveBeenCalled();
   });
 

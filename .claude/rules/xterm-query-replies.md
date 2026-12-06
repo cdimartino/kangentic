@@ -35,6 +35,9 @@ which is the same split.
   `kittyKeyboard` and `win32InputMode` off. `colorSchemeQuery` defaults to true in 6.1. The other
   two default to false today, and naming them keeps a later default flip from turning either on.
   A CommonJS probe spells the same keys out as `false` in its constructor options.
+- **In `useTerminal`, consume the OSC 11 background query before any write.** Hermes's startup
+  reader can finish before a renderer reply arrives, leaving that reply in the first prompt.
+  Match the `?` payload so color changes still reach xterm. Keep the device-attributes reply.
 - **Turning XTVERSION on is its own decision,** made with a fresh `claude --debug` measurement and
   a plan for the scroll-region replay, never a side effect of an xterm upgrade.
 - **On an xterm upgrade, diff the reply sites.** List the literal `triggerDataEvent(` payloads in
@@ -61,9 +64,9 @@ which is the same split.
   visits `useTerminal.ts` and both probes, and that `useTerminal` passes the extensions and swallows
   before `open()`. Runs in CI via `npm run test:unit`.
 - **Test (browser bundle):** `tests/ui/terminal-query-replies.spec.ts` sends XTVERSION and the
-  color-scheme query to a mounted terminal and reads the mock's `sessions.write` log, fenced and
-  positively controlled by a device-attributes query. The color-scheme reply comes from the browser
-  core only, so this is its one guard. It reads red with either half of the fix removed.
+  color-scheme and OSC 11 queries to a mounted terminal. It reads the mock's `sessions.write` log,
+  fenced and positively controlled by a device-attributes query. The color replies come from the
+  browser core only, so this spec guards them there.
 - The scan matches a terminal by its assignment and a direct `x.onData(` call. A terminal handed
   to a helper that subscribes to `onData` elsewhere escapes it. Review covers that gap.
 

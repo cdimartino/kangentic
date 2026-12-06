@@ -13,6 +13,7 @@
  * - adapters/grok/transcript-cleanup.ts
  * - adapters/antigravity/transcript-cleanup.ts
  * - adapters/goose/transcript-cleanup.ts
+ * - adapters/hermes/transcript-cleanup.ts
  *
  * This file provides:
  * 1. The dispatcher (cleanTranscriptForHandoff) that routes to the right adapter
@@ -30,6 +31,7 @@ import { cleanOpenCodeTranscript } from '../adapters/opencode/transcript-cleanup
 import { cleanGrokTranscript } from '../adapters/grok/transcript-cleanup';
 import { cleanAntigravityTranscript } from '../adapters/antigravity/transcript-cleanup';
 import { cleanGooseTranscript } from '../adapters/goose/transcript-cleanup';
+import { cleanHermesTranscript } from '../adapters/hermes/transcript-cleanup';
 
 // ---------------------------------------------------------------------------
 // Shared utilities (exported for use by adapter transcript-cleanup files)
@@ -153,6 +155,8 @@ export function cleanTranscriptForHandoff(
       return cleanAntigravityTranscript(rawTranscript);
     case 'goose':
       return cleanGooseTranscript(rawTranscript);
+    case 'hermes':
+      return cleanHermesTranscript(rawTranscript);
     default:
       // Unknown agents: no TUI-specific cleanup, just basic finalization
       return finalizeTranscript(rawTranscript);
