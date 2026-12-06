@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type DatabaseType from 'better-sqlite3';
+import type { FinalLineReply } from '../../src/shared/agent-final-line-match';
 import type { ColumnAutomation } from '../../src/shared/types';
 import type { UserMessageRead } from '../../src/shared/final-line-match';
 import { runProjectMigrations } from '../../src/main/db/migrations/project-schema';
@@ -74,7 +75,7 @@ describe('judgeColumnStop', () => {
     runs.finish(id, 'succeeded', 'Moved.');
   }
 
-  function judge(rows: ColumnAutomation[], reply: string | null, check: ColumnStopCheck = answered([[NEEDS_A_PERSON_CHECK_ID, { met: false, reason: 'It can go on.' }]])) {
+  function judge(rows: ColumnAutomation[], reply: FinalLineReply, check: ColumnStopCheck = answered([[NEEDS_A_PERSON_CHECK_ID, { met: false, reason: 'It can go on.' }]])) {
     return judgeColumnStop({
       taskId: TASK_ID,
       swimlaneId: SWIMLANE_ID,
@@ -115,6 +116,13 @@ describe('judgeColumnStop', () => {
   });
 
   describe('what never stops a card', () => {
+    it('keeps a fenced example of Needs owner from stopping the card', async () => {
+      const footer = '\n<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
+      const text = 'Earlier response.\n```\n\n```\nNeeds owner: approve wording?' + footer;
+      await judge([], { text, finalLine: '</oai-mem-citation>' });
+      expect(stop()).toBeNull();
+    });
+
     it('leaves a spent row whose Text match misses the reply: it would not have moved the card', async () => {
       const spent = row({ final_line: 'Status: needs another round' });
       spend(spent);

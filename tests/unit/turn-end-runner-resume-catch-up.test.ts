@@ -22,6 +22,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { EventEmitter } from 'node:events';
+import type { AgentReply } from '../../src/main/agent/shared/agent-reply';
 import type { IpcContext } from '../../src/main/ipc/ipc-context';
 import type { SessionResumedPayload, TurnEndedPayload } from '../../src/main/pty/session-manager';
 
@@ -200,11 +201,11 @@ describe('a resumed workflow task and its unjudged reply', () => {
     const [, input] = hoisted.runWorkflowStep.mock.calls[0] as [unknown, {
       columnId: string;
       payload: { sessionId: string; taskId: string; workSerial: number; turnStartedAt: number | null };
-      readAgentReply: () => Promise<string | null>;
+      readAgentReply: () => Promise<AgentReply | null>;
     }];
     expect(input.columnId).toBe('lane-executing');
     expect(input.payload).toMatchObject({ sessionId: SESSION_ID, taskId, workSerial: RESUMED_WORK_SERIAL, turnStartedAt: null });
-    await expect(input.readAgentReply()).resolves.toBe(REPLY.text);
+    await expect(input.readAgentReply()).resolves.toEqual(REPLY);
     // Judged against the reply's own time: a step row written after it means judged.
     expect(hoisted.hasWorkflowStepSince).toHaveBeenCalledWith(taskId, 'lane-executing', new Date(REPLY.ts).toISOString());
   });

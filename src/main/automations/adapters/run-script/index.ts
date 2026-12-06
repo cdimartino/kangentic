@@ -2,14 +2,15 @@ import { AUTOMATION_MANIFEST, DEFAULT_SCRIPT_TIMEOUT_MINUTES } from '../../../..
 import type { AutomationConfig } from '../../../../shared/types';
 import { describeAutomation } from '../../../../shared/automation-describe';
 import { englishI18n } from '../../../../shared/i18n/english';
-import { resolveScriptInvocation } from '../../../pty/spawn/script-invocation';
-import { resolveShellLaunch } from '../../../pty/spawn/shell-launch';
+import { localScriptArgumentLimit, posixScriptInvocationBytes, resolveScriptInvocation, scriptInvocationFits, type ScriptInvocation } from '../../../pty/spawn/script-invocation';
+import { findExecutableSpawnHelper, resolveShellLaunch } from '../../../pty/spawn/shell-launch';
 import { childProcessEnv } from '../../../shared/child-env';
+import { clipScriptReply, POSIX_SCRIPT_ARGUMENT_BYTES, SCRIPT_REPLY_VARIABLE } from '../../../shared/script-reply';
 import { childHasExited, killChildTreeByPid } from '../../../shared/child-tree-stop';
 import { spawnOffMain } from '../../../utility-process/off-main-spawn';
 import type { AutomationAdapter, AutomationContext, AutomationOutcome } from '../../shared/automation-adapter';
 import { AutomationPermanentError, AutomationTimeoutError } from '../../shared/automation-errors';
-import type { HostScriptRunner } from '../../../remote/host-script';
+import type { HostScriptRun, HostScriptRunner } from '../../../remote/host-script';
 
 /**
  * Run script. Three things changed from the action it replaces, and all three
@@ -46,17 +47,50 @@ export const runScriptAdapter: AutomationAdapter = {
   },
 
   async execute(config, context) {
-    const script = (config.script ?? '').trim();
+    const script = config.script?.trim();
     if (!script) return { detail: 'No script to run.' };
 
     const timeoutMs = resolveTimeoutMs(config);
     // A remote project's folder is on its host, and `context.cwd` is an empty stand-in.
-    if (context.runOnHost) return runOnHost(context.runOnHost, script, context, timeoutMs);
+    if (context.runOnHost) {
+      return runOnHost(context.runOnHost, { script, fitScript: context.fitScript, environment: scriptEnvironment(context), timeoutMs }, context);
+    }
     // The SAME shell the user's terminals run, in its non-interactive form, so
     // a script behaves the way it does when they test it by hand.
-    const { exe, args, windowsVerbatimArguments } = resolveScriptInvocation(await context.sessionHost.getShell(), script);
+    const shell = await context.sessionHost.getShell();
+    const env = childProcessEnv(scriptEnvironment(context));
+    // Count the spawn-helper's argv on macOS. The helper execs the shell in place.
+    const helper = process.platform === 'darwin' ? findExecutableSpawnHelper() : null;
+    const invocationOf = (candidate: string): ScriptInvocation => {
+      const invocation = resolveScriptInvocation(shell, candidate.trim());
+      const launch = resolveShellLaunch({ file: invocation.exe, args: invocation.args }, () => helper);
+      return { ...invocation, exe: launch.file, args: launch.args };
+    };
+    let invocation = invocationOf(script);
+    const reply = env[SCRIPT_REPLY_VARIABLE];
+    const replyBytes = reply ? Buffer.byteLength(reply) : 0;
+    const posix = process.platform !== 'win32';
+    if (context.fitScript || (posix && replyBytes > 96 * 1024)) {
+      let argumentLimit = await localScriptArgumentLimit(env);
+      if (reply && posix) {
+        const perEntryBudget = process.platform === 'linux'
+          ? POSIX_SCRIPT_ARGUMENT_BYTES - Buffer.byteLength(SCRIPT_REPLY_VARIABLE) - 2 : Infinity;
+        if (replyBytes > perEntryBudget || posixScriptInvocationBytes(invocation) > argumentLimit) {
+          const available = argumentLimit + replyBytes;
+          const reservedInvocation = context.fitScript && !scriptInvocationFits(invocation, available)
+            ? invocationOf(context.fitScript(() => false)) : invocation;
+          const replyBudget = Math.min(perEntryBudget, available - posixScriptInvocationBytes(reservedInvocation));
+          const value = clipScriptReply(reply, replyBudget);
+          env[SCRIPT_REPLY_VARIABLE] = value;
+          argumentLimit += replyBytes - Buffer.byteLength(value);
+        }
+      }
+      if (context.fitScript && !scriptInvocationFits(invocation, argumentLimit)) {
+        invocation = invocationOf(context.fitScript((candidate) => scriptInvocationFits(invocationOf(candidate), argumentLimit)));
+      }
+    }
 
-    const exitCode = await runToCompletion({ exe, args, windowsVerbatimArguments, context, timeoutMs });
+    const exitCode = await runToCompletion({ ...invocation, env, context, timeoutMs });
     if (exitCode !== 0) {
       // The script's own answer, so the classified error: a plain Error here
       // reported every failing user script as a defect (Sentry DESKTOP-49).
@@ -71,13 +105,14 @@ export const runScriptAdapter: AutomationAdapter = {
  * budget is a real bound, which the host enforces on the process group. A superseded move stops waiting, and the
  * script goes on to that bound there, because nothing can reach a command already running on a host.
  */
-async function runOnHost(run: HostScriptRunner, script: string, context: AutomationContext, timeoutMs: number): Promise<AutomationOutcome> {
+async function runOnHost(run: HostScriptRunner, request: HostScriptRun, context: AutomationContext): Promise<AutomationOutcome> {
+  const { timeoutMs } = request;
   const superseded = new Promise<never>((_resolve, reject) => {
     const onAbort = (): void => reject(supersededError(context.signal));
     if (context.signal.aborted) onAbort();
     else context.signal.addEventListener('abort', onAbort, { once: true });
   });
-  const result = await Promise.race([run({ script, environment: scriptEnvironment(context), timeoutMs }), superseded]);
+  const result = await Promise.race([run(request), superseded]);
   if (result.error) throw new Error(result.error);
   if (result.timedOut) throw new AutomationTimeoutError(`Script did not finish within ${Math.round(timeoutMs / 60_000)} min and was stopped.`);
   if (result.code !== 0) throw new AutomationPermanentError(`Script exited with code ${String(result.code)}.`);
@@ -143,10 +178,11 @@ function runToCompletion(options: {
   exe: string;
   args: string[];
   windowsVerbatimArguments?: boolean;
+  env: Record<string, string>;
   context: AutomationContext;
   timeoutMs: number;
 }): Promise<number> {
-  const { exe, args, windowsVerbatimArguments, context, timeoutMs } = options;
+  const { exe, args, windowsVerbatimArguments, env, context, timeoutMs } = options;
 
   return new Promise<number>((resolve, reject) => {
     // The move may have been superseded while `execute` asked for the shell,
@@ -156,18 +192,14 @@ function runToCompletion(options: {
       reject(supersededError(context.signal));
       return;
     }
-    // On macOS this runs the shell through the spawn-helper, so nothing the
-    // script starts holds Crashpad's exception port. The pid stays the shell's,
-    // which the group kill below relies on.
-    const launch = resolveShellLaunch({ file: exe, args });
     // Started in the pty host, never on this thread (`spawnOffMain`): on Windows
     // the start is a CreateProcess that holds whichever thread makes it. No
     // shell: the invocation is already `<shell> -c <script>`, and letting Node
     // add a second one would re-parse the script through cmd.exe.
-    const run = spawnOffMain(launch.file, launch.args, {
+    const run = spawnOffMain(exe, args, {
       cwd: context.cwd,
       // A script can start anything, so no Crashpad pipe name (child-env.ts).
-      env: childProcessEnv(scriptEnvironment(context)),
+      env,
       // Nothing reads the output, and an unread pipe fills and blocks a chatty
       // script. `ignore` closes stdin too, so a script that prompts fails fast
       // instead of waiting out its whole budget.

@@ -45,7 +45,9 @@ import {
 import { clearHeldMove, getHeldMove, getRecoveryEntry, setHeldMove, type HeldMove } from '../../workflows/workflow-recovery-state';
 import { needsOwnerQuestion } from '../../../shared/workflow-needs-owner';
 import { noChangesReason } from '../../../shared/workflow-no-changes';
-import { finalMatchLine, type UserMessageRead } from '../../../shared/final-line-match';
+import { finalMatchLine } from '../../../shared/agent-final-line-match';
+import type { AgentReply } from '../../agent/shared/agent-reply';
+import { type UserMessageRead } from '../../../shared/final-line-match';
 import { setWorkflowCatchUp } from '../../workflows/workflow-catch-up';
 import type { AutomationRunRepository, RunConditionAnswer } from '../../db/repositories/automation-run-repository';
 import type { TaskVisit } from '../../db/repositories/task-move-repository';
@@ -586,7 +588,7 @@ async function holdForOwner(
   column: Swimlane,
   pending: ColumnAutomation[],
   visitStartedAt: string | null,
-  readReply: () => Promise<string | null>,
+  readReply: () => Promise<AgentReply | null>,
 ): Promise<ColumnAutomation[]> {
   const held = pending.filter(heldForOwner);
   if (held.length === 0 || needsOwnerQuestion(await readReply()) === null) return pending;
@@ -789,8 +791,8 @@ async function runPass(context: IpcContext, request: PassRequest): Promise<void>
 
     // One read of the agent's final reply, shared by the rows and the step.
     const sessionRepo = new SessionRepository(getProjectDb(payload.projectId));
-    let replyRead: Promise<string | null> | null = null;
-    const readReply = (): Promise<string | null> => {
+    let replyRead: Promise<AgentReply | null> | null = null;
+    const readReply = (): Promise<AgentReply | null> => {
       replyRead ??= readAgentReply(payload, sessionRepo);
       return replyRead;
     };
@@ -900,7 +902,7 @@ async function checkColumnStop(
   context: IpcContext,
   payload: TurnEndedPayload,
   subject: TurnEndSubject,
-  reply: Promise<string | null>,
+  reply: Promise<AgentReply | null>,
   conditionRows: ColumnAutomation[],
   askNeedsAPerson: boolean,
   signal: AbortSignal,
@@ -911,7 +913,7 @@ async function checkColumnStop(
     context, repos.automations, repos.automationRuns, repos.tasks, new SessionRepository(getProjectDb(payload.projectId)), repos.attachments,
     payload.projectId, projectPath,
   );
-  const agentReply = await reply;
+  const agentReply = (await reply)?.text ?? null;
   const templateVars = engine.resolveGroupTemplateVars(task, column, 'turn_end', { agentReply });
   const input = engine.conditionCheckInput(task, column, 'turn_end', conditionRows, templateVars, { agentReply });
   const rows = askNeedsAPerson
@@ -1067,7 +1069,7 @@ async function runCatchUp(context: IpcContext, payload: TurnEndedPayload, resume
       return;
     }
 
-    const step = await runWorkflowStep(context, { payload, columnId: column.id, signal: controller.signal, readAgentReply: async () => reply.text });
+    const step = await runWorkflowStep(context, { payload, columnId: column.id, signal: controller.signal, readAgentReply: async () => reply });
     if (step && step !== 'newer-turn') handOnStepVerdict(context, payload, task, column.id, step, resumedBy);
   } finally {
     releaseGroup();
@@ -1116,7 +1118,7 @@ async function runRows(
     pending: ColumnAutomation[];
     visitStartedAt: string | null;
     controller: AbortController;
-    readReply: () => Promise<string | null>;
+    readReply: () => Promise<AgentReply | null>;
     /**
      * The user's messages in the turn, for a Text match on it (#1078).
      * Read only when a pending row needs it. Unreadable fails the row closed.
@@ -1153,7 +1155,8 @@ async function runRows(
   }
 
   const needsReply = pending.some(needsAgentReply);
-  const agentReply = needsReply ? await input.readReply() : null;
+  const reply = needsReply ? await input.readReply() : null;
+  const agentReply = reply?.text ?? null;
   // A Text match on the user's message reads their messages instead. Left
   // undefined when no pending row needs it; the runner then fails such a row
   // closed, which cannot happen here since none is pending.
@@ -1223,6 +1226,7 @@ async function runRows(
     signal: controller.signal,
     onlyIds: new Set(runnable.map((row) => row.id)),
     agentReply,
+    agentReplyFinalLine: reply?.finalLine,
     userMessage,
     reportsUserMessages,
     conditionAnswers: answers,
@@ -1366,7 +1370,7 @@ function countsAsThisColumnsTurn(
  * where the turn began (`payload.transcriptAnchor`) when that is known. Empty
  * on any failure, and when the turn wrote no text of its own.
  */
-async function readAgentReply(payload: TurnEndedPayload, sessionRepo: SessionRepository): Promise<string | null> {
-  return (await readSessionFinalReply(payload, sessionRepo))?.text ?? null;
+async function readAgentReply(payload: TurnEndedPayload, sessionRepo: SessionRepository): Promise<AgentReply | null> {
+  return readSessionFinalReply(payload, sessionRepo);
 }
 

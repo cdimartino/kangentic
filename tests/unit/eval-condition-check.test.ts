@@ -54,7 +54,7 @@ import {
   summarize,
   truthOf,
 } from '../../scripts/eval-condition-check.mjs';
-import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 
 describe('the call the harness makes is the call the app makes', () => {
   it.each(['low', 'high'])('matches the Claude adapter\'s Condition-check flags, settings and thinking pin at %s', async (effort) => {
@@ -403,6 +403,19 @@ describe('Text match rows', () => {
 
     const unfinished = matchRowsInCode([move, apply], 'Findings: applied once the tests pass.\n\nWant me to run them?', matchFinalLine);
     expect(outcomeOf([move, apply], unfinished)).toBe('apply');
+  });
+
+  it('routes identically with or without a Codex memory citation in a replayed reply', () => {
+    const verdict = 'Verdict: Reverify';
+    const reverify = { ...move, key: 'reverify', finalLine: verdict };
+    const replyWithCitation = [
+      verdict, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1-2|note=[synthetic citation]',
+      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    const rows = [reverify, apply];
+    const expected = matchRowsInCode(rows, verdict, matchFinalLine);
+    expect(outcomeOf(rows, expected)).toBe('reverify');
+    expect(matchRowsInCode(rows, replyWithCitation, matchFinalLine)).toEqual(expected);
   });
 
   it('judges a ! row with the shipped matcher: any line but the one it rules out', () => {

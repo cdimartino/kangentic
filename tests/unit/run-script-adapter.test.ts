@@ -14,12 +14,21 @@
  * adapter and assert on the exit code and the wall clock.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
-import { resolveScriptInvocation } from '../../src/main/pty/spawn/script-invocation';
+import type { AutomationConfig } from '../../src/shared/types';
+import { prepareAutomationConfig } from '../../src/main/automations/interpolate-config';
+import { runScriptAdapter as adapter } from '../../src/main/automations/adapters/run-script';
+import { buildConditionPrompt } from '../../src/main/automations/condition-check/condition-prompt';
+import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
+import { readFinalReply } from '../../src/main/agent/message-trail-read';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
+import { localScriptArgumentLimit, resolveScriptInvocation } from '../../src/main/pty/spawn/script-invocation';
+import { runHostExec } from '../../src/main/pty/host/host-exec';
+import { PtyHostExitedError } from '../../src/main/pty/host/pty-host-request-errors';
+import { execFileAsync, setOffMainExecutor } from '../../src/main/utility-process/off-main-exec';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 import { AutomationTimeoutError } from '../../src/main/automations/shared/automation-errors';
 import type { Task } from '../../src/shared/types';
@@ -30,7 +39,14 @@ const SHELL = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
 // A sleep long enough to be killed, short enough not to hang CI.
 const SLEEP = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > nul' : 'sleep 30';
 
-function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<string, string> } = {}): AutomationContext {
+const runScriptAdapter = {
+  execute(original: AutomationConfig, context: AutomationContext) {
+    const { config, fitScript } = prepareAutomationConfig(original, adapter.manifest.fields, context.templateVars);
+    return adapter.execute(config, { ...context, fitScript });
+  },
+};
+
+function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<string, string>; shell?: string } = {}): AutomationContext {
   return {
     task: { id: 'task-1', title: 'A task' } as Task,
     column: { name: 'Executing' },
@@ -38,7 +54,7 @@ function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<st
     cwd: os.tmpdir(),
     projectId: 'project-1',
     templateVars: overrides.templateVars ?? { title: 'A task', toColumn: 'Executing' },
-    sessionHost: { getShell: async () => SHELL },
+    sessionHost: { getShell: async () => overrides.shell ?? SHELL },
     signal: overrides.signal ?? new AbortController().signal,
     runId: 'run-1',
     // The adapter reads none of the rest; the cast keeps the fake to what it uses.
@@ -46,6 +62,120 @@ function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<st
 }
 
 describe('run_script', () => {
+  it.runIf(process.platform !== 'win32')('reprobes after the PTY host exits and keeps every fitting inline verdict', async ({ skip }) => {
+    const macos = process.platform === 'darwin';
+    const fallback = (macos ? 256 : 128) * 1024;
+    const { stdout } = await execFileAsync('/usr/bin/getconf', ['ARG_MAX']);
+    if (Number(stdout.trim()) <= fallback) skip();
+
+    const interrupted = vi.fn(async () => { throw new PtyHostExitedError(); });
+    const recovered = vi.fn(runHostExec);
+    setOffMainExecutor(interrupted);
+    try {
+      expect(await localScriptArgumentLimit({})).toBe(fallback);
+      expect(interrupted).toHaveBeenCalledTimes(1);
+      setOffMainExecutor(recovered);
+      const agentReply = `${'€'.repeat(15_000)}\nVerdict: Reverify`;
+      const script = Array.from({ length: macos ? 5 : 2 }, (_unused, index) => (
+        `case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit ${index + 1};; esac`
+      )).join('\n');
+      const result = await runScriptAdapter.execute({ script }, makeContext({ templateVars: { agentReply } }));
+      expect(result.detail).toBe('exit 0');
+      expect(recovered).toHaveBeenCalledTimes(1);
+      expect(recovered.mock.calls[0][0]).toMatchObject({ kind: 'execFile', file: '/usr/bin/getconf', args: ['ARG_MAX'] });
+    } finally {
+      setOffMainExecutor(null);
+    }
+  });
+
+  const oversizedLaunches = [
+    ['Linux environment', 'linux', '/bin/sh', '€', 'test -n "$KANGENTIC_AGENT_REPLY" && case "$KANGENTIC_AGENT_REPLY" in *oai-mem-citation*) exit 3;; esac'],
+    ['Linux inline', 'linux', '/bin/sh', '€', 'case "{{agentReply}}" in "Review summary: €"*oai-mem-citation*) exit 3;; "Review summary: €"*) exit 0;; *) exit 4;; esac'],
+    ['Windows PowerShell inline', 'win32', 'powershell.exe', 'A', 'if ("{{agentReply}}" -notmatch \'^Review summary: A+$\') { exit 3 }; exit 0'],
+  ] as const;
+  for (const [delivery, platform, shell, character, script] of oversizedLaunches) {
+    it.runIf(process.platform === platform)(`launches with an oversized cached Codex reply through ${delivery}`, async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'local-codex-script-'));
+      try {
+        const verdict = 'Verdict: Reverify';
+        const ending = `Decision: The fork is ready to reverify.\n${verdict}`;
+        const answer = `Review summary: ${character.repeat(46_000)}\n${ending}`;
+        const text = [
+          answer, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1|note=[synthetic citation]',
+          '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+        ].join('\n');
+        const file = path.join(directory, 'rollout.jsonl');
+        fs.writeFileSync(file, JSON.stringify({
+          timestamp: '2026-06-12T10:00:00Z',
+          type: 'response_item',
+          payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+        }) + '\n');
+        const facts = { sessionType: 'codex_agent', agentSessionId: path.basename(directory), cwd: directory };
+        const parseTranscript = vi.fn(async () => ({
+          entries: await parseCodexTranscript(facts.agentSessionId, file), sourcePath: file,
+        }));
+        await readFinalReply({ parseTranscript }, facts);
+        const cached = await readFinalReply({ parseTranscript }, facts);
+        expect(parseTranscript).toHaveBeenCalledTimes(1);
+        expect(matchFinalLine(verdict, cached).met).toBe(true);
+        expect(cached?.text).toBe(answer);
+        expect(Buffer.byteLength(cached?.text ?? '')).toBeGreaterThan(platform === 'win32' ? 32_767 : 128 * 1024);
+        const prompt = buildConditionPrompt({
+          task: { title: 'Review', description: '', labels: [], prUrl: null, prState: null, prMergeReadiness: null },
+          column: 'Review', trigger: 'turn_end', move: null, agentReply: cached?.text ?? null,
+          rows: [{ automationId: 'verify', name: 'Verify', condition: 'The fork is ready to reverify.' }],
+        });
+        expect(prompt).toContain(ending);
+        expect(prompt).not.toContain('synthetic citation');
+
+        const templateVars = { agentReply: cached?.text ?? '' };
+        const result = await runScriptAdapter.execute({ script, timeoutMinutes: 0.4 }, makeContext({ templateVars, shell }));
+        expect(result.detail).toBe('exit 0');
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    }, 30_000);
+  }
+
+  it.runIf(process.platform !== 'win32')('keeps both inline verdict suffixes when the POSIX invocation fits', async () => {
+    const agentReply = `${'€'.repeat(12_000)}\nVerdict: Reverify`;
+    const result = await runScriptAdapter.execute(
+      { script: 'case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit 1;; esac\ncase "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit 2;; esac' },
+      makeContext({ templateVars: { agentReply } }),
+    );
+    expect(result.detail).toBe('exit 0');
+  });
+
+  it.runIf(process.platform === 'darwin')('keeps all three inline verdict suffixes above the Linux argument limit on macOS', async () => {
+    const agentReply = `${'€'.repeat(15_000)}\nVerdict: Reverify`;
+    const script = [1, 2, 3].map((code) => (
+      `case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit ${code};; esac`
+    )).join('\n');
+    const result = await runScriptAdapter.execute({ script }, makeContext({ templateVars: { agentReply } }));
+    expect(result.detail).toBe('exit 0');
+  });
+
+  it.runIf(process.platform === 'darwin')('keeps a fitting reply environment value above 96 KiB on macOS', async () => {
+    const agentReply = '€'.repeat(34_000) + '\nVerdict: Reverify';
+    const result = await runScriptAdapter.execute({
+      script: 'case "$KANGENTIC_AGENT_REPLY" in *"Verdict: Reverify") exit 0;; *) exit 7;; esac',
+    }, makeContext({ templateVars: { agentReply } }));
+    expect(result.detail).toBe('exit 0');
+  });
+
+  it.runIf(process.platform === 'darwin')('keeps four full inline replies by shortening the environment on macOS', async () => {
+    const agentReply = '€'.repeat(73_000) + '\nVerdict: Reverify';
+    const assertions = [1, 2, 3, 4].map((code) => (
+      `case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit ${code};; esac`
+    ));
+    assertions.push('case "$KANGENTIC_AGENT_REPLY" in *" chars]") ;; *) exit 5;; esac');
+    const result = await runScriptAdapter.execute(
+      { script: assertions.join('\n') },
+      makeContext({ templateVars: { agentReply } }),
+    );
+    expect(result.detail).toBe('exit 0');
+  });
+
   it('resolves as soon as a fast script exits, not when its budget expires', async () => {
     const startedAt = Date.now();
     // A 1-minute budget. Under the PTY implementation this returned after 60

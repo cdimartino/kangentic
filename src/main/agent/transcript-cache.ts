@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import type { TranscriptEntry } from '../../shared/types';
+import { hasMemoryCitationTail } from '../../shared/agent-final-line-match';
 import { touchBounded } from './shared/bounded-lru';
 import { timeSyncWork } from '../diagnostics/event-loop-lag';
 import { parseWindowBytes } from './shared/transcript-truncation';
+import { finalAgentReply, finalAgentReplyEntries, type AgentReply } from './shared/agent-reply';
 
 /** Per-block/content clamp so a multi-MB transcript never ships whole over IPC
  *  into React state. Individual spans over this are truncated with a marker.
@@ -80,6 +82,8 @@ function clampEntry(entry: TranscriptEntry): TranscriptEntry {
       break;
   }
   clampedByParsed.set(entry, clamped);
+  // Final-reply assembly can receive the display copy and clamp it again.
+  if (clamped !== entry) clampedByParsed.set(clamped, clamped);
   return clamped;
 }
 
@@ -88,8 +92,18 @@ function clampEntry(entry: TranscriptEntry): TranscriptEntry {
  *  renderer needs it intact). An entry with nothing to clamp is returned as
  *  is, and one already clamped returns its earlier result. */
 export function truncateEntries(entries: TranscriptEntry[]): TranscriptEntry[] {
-  return entries.map(clampEntry);
+  return entries.map((entry) => {
+    const clamped = clampEntry(entry);
+    if (clamped.kind !== 'assistant' || clamped.replyLeadingWhitespace === undefined) return clamped;
+    const known = displayByClamped.get(clamped);
+    if (known) return known;
+    const { replyLeadingWhitespace: _indentation, ...display } = clamped;
+    displayByClamped.set(clamped, display);
+    return display;
+  });
 }
+
+const displayByClamped = new WeakMap<TranscriptEntry, TranscriptEntry>();
 
 interface CacheRecord {
   sourcePath: string;
@@ -98,6 +112,7 @@ interface CacheRecord {
   /** The conversation's size in its adapter's position unit (the file's size by default). */
   totalPosition: number;
   truncatedEntries: TranscriptEntry[];
+  replyEntries: TranscriptEntry[];
 }
 
 const cache = new Map<string, CacheRecord>();
@@ -136,7 +151,7 @@ export interface ParsedTranscriptResult {
 /**
  * Stat-validated per-file result cache wrapping an adapter's `parseTranscript`
  * call. On a cache hit (the previously-parsed file's path/mtime/size are
- * unchanged), returns the SAME `truncatedEntries` array reference with zero
+ * unchanged), returns the SAME display array reference with zero
  * parsing - this is what lets the task-level stitch memo (see
  * `transcript-service.ts`) and the renderer's row reconciler skip their own
  * re-work when a live-poll tick finds nothing new.
@@ -152,6 +167,7 @@ export async function getCachedTranscript(
   sessionType: string,
   agentSessionId: string,
   parse: () => Promise<ParsedTranscriptResult>,
+  view: 'display' | 'final-reply' = 'display',
 ): Promise<ParsedTranscriptResult> {
   const key = `${sessionType}:${agentSessionId}`;
   const cached = cache.get(key);
@@ -165,19 +181,33 @@ export async function getCachedTranscript(
     }
     if (stat && stat.mtimeMs === cached.mtimeMs && stat.size === cached.size) {
       touch(key, cached);
-      return { entries: cached.truncatedEntries, sourcePath: cached.sourcePath, totalPosition: cached.totalPosition };
+      const entries = view === 'final-reply' ? cached.replyEntries : cached.truncatedEntries;
+      return { entries, sourcePath: cached.sourcePath, totalPosition: cached.totalPosition };
     }
   }
 
   const parsed = await parse();
   const truncatedEntries = timeSyncWork('transcript:truncate', () => truncateEntries(parsed.entries));
+  const replyRecords = finalAgentReplyEntries(parsed.entries);
+  const last = replyRecords.at(-1);
+  const terminalText = last?.kind === 'assistant'
+    ? last.blocks.findLast((block): block is { type: 'text'; text: string } => block.type === 'text' && !!block.text.trim())?.text
+    : undefined;
+  // Only a terminal footer can make earlier raw citation candidates relevant.
+  // Save them cheaply for final-reply assembly, so a display read never classifies Markdown.
+  const mayCleanFooter = terminalText !== undefined && hasMemoryCitationTail(terminalText);
+  const replyEntries = replyRecords.map((entry) => (
+    mayCleanFooter && entry.kind === 'assistant' && entry.blocks.some((block) => (
+      block.type === 'text' && block.text.length > MAX_SPAN_CHARS && hasMemoryCitationTail(block.text)
+    )) ? entry : clampEntry(entry)
+  ));
 
   let totalPosition = parsed.totalPosition;
   if (parsed.sourcePath) {
     try {
       const stat = await fs.stat(parsed.sourcePath);
       totalPosition ??= stat.size;
-      touch(key, { sourcePath: parsed.sourcePath, mtimeMs: stat.mtimeMs, size: stat.size, totalPosition, truncatedEntries });
+      touch(key, { sourcePath: parsed.sourcePath, mtimeMs: stat.mtimeMs, size: stat.size, totalPosition, truncatedEntries, replyEntries });
     } catch {
       // File disappeared between the parse and this stat (a genuine race, or
       // the parser located a path that does not actually exist): nothing
@@ -189,7 +219,16 @@ export async function getCachedTranscript(
     cache.delete(key);
   }
 
-  return { entries: truncatedEntries, sourcePath: parsed.sourcePath, totalPosition };
+  return { entries: view === 'final-reply' ? replyEntries : truncatedEntries, sourcePath: parsed.sourcePath, totalPosition };
+}
+
+export async function getCachedAgentReply(
+  sessionType: string,
+  agentSessionId: string,
+  parse: () => Promise<ParsedTranscriptResult>,
+): Promise<AgentReply | null> {
+  const { entries } = await getCachedTranscript(sessionType, agentSessionId, parse, 'final-reply');
+  return timeSyncWork('transcript:final-reply', () => finalAgentReply(entries, clampEntry));
 }
 
 /**

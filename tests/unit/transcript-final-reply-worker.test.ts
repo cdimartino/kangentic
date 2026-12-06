@@ -18,12 +18,18 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as markdown from 'mdast-util-from-markdown';
 import type Database from 'better-sqlite3';
 import type { AgentAdapter } from '../../src/main/agent/agent-adapter';
+import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
+import { getCachedTranscript, MAX_SPAN_CHARS, resetForTests } from '../../src/main/agent/transcript-cache';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { agentRegistry } from '../../src/main/agent/agent-registry';
 import type { TranscriptAnchor } from '../../src/main/agent/shared/transcript-anchor';
 import type { WorkerContext } from '../../src/main/retrieval/worker/methods';
 import { transcriptHandlers } from '../../src/main/retrieval/worker/transcript-methods';
+
+vi.mock('mdast-util-from-markdown', { spy: true });
 
 const STUB_SESSION_TYPE = 'stub_final_reply_agent';
 const AGENT_SESSION_ID = 'agent-session-1';
@@ -80,7 +86,9 @@ describe('transcript.finalReply', () => {
   });
 
   afterEach(() => {
+    vi.mocked(markdown.fromMarkdown).mockReset();
     vi.restoreAllMocks();
+    resetForTests();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -107,6 +115,168 @@ describe('transcript.finalReply', () => {
     await finalReply({ agentSessionId: 'agent-session-before-clear', byteOffset: ANCHOR_OFFSET });
 
     expect(requestedStarts).toEqual([0]);
+  });
+
+  it.each([[false, ''], [true, ''], [false, '\n</oai-mem-citation>'], [true, '\n</oai-mem-citation>']] as const)(
+    'keeps the original Codex truncation marker (display read first: %s, tail: %s)', async (displayFirst, tail) => {
+    const text = 'A'.repeat(37_000) + tail;
+    const marker = '[truncated ' + (text.length - MAX_SPAN_CHARS) + ' chars]';
+    const expected = `${text.slice(0, MAX_SPAN_CHARS)}\n${marker}`;
+    const file = path.join(tmpDir, 'codex-rollout.jsonl');
+    fs.writeFileSync(file, JSON.stringify({
+      timestamp: '2026-06-12T10:00:00Z',
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+    }) + '\n');
+    const facts = { ...FACTS, sessionType: 'codex_agent' };
+    const parseTranscript = vi.fn(async () => ({
+      entries: await parseCodexTranscript(facts.agentSessionId, file),
+      sourcePath: file,
+    }));
+    vi.mocked(agentRegistry.getBySessionType).mockReturnValue({ parseTranscript } as unknown as AgentAdapter);
+    if (displayFirst) await getCachedTranscript(facts.sessionType, facts.agentSessionId, parseTranscript);
+
+    for (let read = 0; read < 2; read += 1) {
+      const reply = await transcriptHandlers['transcript.finalReply']({ facts, remoteTargets: [] }, context);
+      expect(reply?.text.endsWith(marker)).toBe(true);
+      expect(reply?.text).toBe(expected);
+      expect(matchFinalLine(marker, reply).met).toBe(true);
+    }
+    expect(parseTranscript).toHaveBeenCalledTimes(1);
+  });
+
+  const verdict = 'Verdict: Reverify';
+  const longAnswer = `Work complete. ${'A'.repeat(MAX_SPAN_CHARS - 215)}\n\n${verdict}`;
+  it.each([
+    { name: 'cold cache across the display cap', displayFirst: false, answer: longAnswer, separation: '\n\n', indent: 0 },
+    ...[0, 1, 2, 3].map((indent) => ({
+      name: `display-warmed footer indented by ${indent} spaces`, displayFirst: true, answer: longAnswer, separation: '\n\n', indent,
+    })),
+    ...[
+      ['a list', `- Work complete.\n${verdict}`],
+      ['a blockquote', `> Work complete.\n${verdict}`],
+      ['a verdict bullet', `- ${verdict}`],
+    ].map(([shape, answer]) => ({
+      name: `display-warmed flush-left footer after ${shape}`, displayFirst: true, answer, separation: '\n', indent: 0,
+    })),
+    ...[
+      ['an inline placeholder', 'Use <branch> as the value.'],
+      ['a hyphenated placeholder', 'Run the command with <task-id> as its argument.'],
+      ['a heading placeholder', '## Settings for <branch>'],
+      ['an open tag in a status table', '| Status |\n| --- |\n| <strong>Pending |'],
+    ].map(([shape, prefix]) => ({
+      name: 'a display-warmed footer after ' + shape, displayFirst: true,
+      answer: [prefix, verdict].join('\n\n'), separation: '\n', indent: 0,
+    })),
+    {
+      name: 'a display-warmed disclosure with a close inside a table cell', displayFirst: true,
+      answer: ['<details>', '| Example |\n| --- |\n| </details> |', verdict].join('\n\n'),
+      separation: '\n\n', indent: 0, preserveFooter: true,
+    },
+    ...[
+      ['review-example', '<review-example mode="inline">nested sample</review-example>'],
+      ['review-example', '<review-example>nested sample</review-example>'],
+      ['example', '<example>nested sample</example>'],
+      ['review-example', '<review-example>Nested sample\n  - </review-example>'],
+      ['review-example', '<review-example>Nested sample\n  > </review-example>'],
+    ].map(([tag, nested]) => ({
+      name: `a display-warmed ${tag} element with a nested pair inside a list`, displayFirst: true,
+      answer: [
+        `<${tag} mode="routing">`,
+        `- ${nested}`,
+        verdict,
+      ].join('\n\n'),
+      separation: '\n\n', indent: 0, preserveFooter: true,
+    })),
+    {
+      name: 'reply-only indentation absent from the display payload', displayFirst: true,
+      answer: verdict, separation: '\n\n', indent: 0, leading: ' '.repeat(1_000_000),
+    },
+    ...[
+      ['a list fence', `- \`\`\`xml\n  ${verdict}`, '\n'],
+      ['an unfenced list item', `- Example\n\n  ${verdict}`, '\n\n'],
+    ].map(([shape, answer, separation]) => ({
+      name: `a display-warmed literal opener inside ${shape} with a flush-left close`,
+      displayFirst: true, answer, separation, indent: 2, preserveFooter: true,
+    })),
+  ])('reads a Codex reply with $name', async ({ displayFirst, answer, separation, indent, preserveFooter = false, leading = '' }) => {
+    const footer = [
+      '<oai-mem-citation>', '<citation_entries>',
+      `example.md:1-3|note=[${'synthetic note '.repeat(60)}]`,
+      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    const text = `${answer}${separation}${footer.replace(
+      preserveFooter ? /^(?!<\/oai-mem-citation>)/gm : /^/gm, ' '.repeat(indent),
+    )}`;
+    const file = path.join(tmpDir, 'codex-rollout.jsonl');
+    fs.writeFileSync(file, JSON.stringify({
+      timestamp: '2026-06-12T10:00:00Z',
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: leading + text }] },
+    }) + '\n');
+    const facts = { ...FACTS, sessionType: 'codex_agent' };
+    const parseTranscript = vi.fn(async () => ({
+      entries: await parseCodexTranscript(facts.agentSessionId, file),
+      sourcePath: file,
+    }));
+    vi.mocked(agentRegistry.getBySessionType).mockReturnValue({ parseTranscript } as unknown as AgentAdapter);
+    const readReply = () => transcriptHandlers['transcript.finalReply']({ facts, remoteTargets: [] }, context);
+    const readDisplay = () => getCachedTranscript(facts.sessionType, facts.agentSessionId, parseTranscript);
+    if (displayFirst) await readDisplay();
+
+    const fresh = await readReply();
+    const display = await readDisplay();
+    const cached = await readReply();
+
+    expect(matchFinalLine(verdict, text).met).toBe(!preserveFooter);
+    for (const reply of [fresh, cached]) {
+      expect(reply?.text).toBe(preserveFooter ? text : leading + answer);
+      expect(matchFinalLine(verdict, reply).met).toBe(!preserveFooter);
+    }
+    expect(parseTranscript).toHaveBeenCalledTimes(1);
+    const displayText = text.length > MAX_SPAN_CHARS
+      ? `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]`
+      : text;
+    expect(display.entries[0]).toMatchObject({
+      kind: 'assistant',
+      blocks: [{ type: 'text', text: displayText }],
+    });
+    expect(display.entries[0]).not.toHaveProperty('replyLeadingWhitespace');
+  });
+
+  it.each([
+    ['heading and list', '## Summary\n\n- Synthetic detail\n\n'.repeat(12_750)],
+    ['open fence', '## Summary\n\n- Synthetic detail\n\n'.repeat(32_000) + '```text\n'],
+  ])('skips unused earlier %s Markdown on cold display and reply reads', async (_label, partial) => {
+    const parseMarkdown = vi.mocked(markdown.fromMarkdown).mockImplementation(() => {
+      throw new Error('A footer-free final answer does not need a Markdown parse');
+    });
+    const earlier = partial + [
+      '<oai-mem-citation>', '<citation_entries>', 'example.md:1-3|note=[synthetic note]',
+      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    const verdict = 'Verdict: Reverify';
+    const file = path.join(tmpDir, 'codex-rollout.jsonl');
+    const record = (phase: string, text: string) => JSON.stringify({
+      timestamp: '2026-06-12T10:00:00Z',
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', phase, content: [{ type: 'output_text', text }] },
+    });
+    fs.writeFileSync(file, [record('partial_answer', earlier), record('final_answer', verdict), ''].join('\n'));
+    const facts = { ...FACTS, sessionType: 'codex_agent' };
+    const parseTranscript = vi.fn(async () => ({
+      entries: await parseCodexTranscript(facts.agentSessionId, file),
+      sourcePath: file,
+    }));
+    vi.mocked(agentRegistry.getBySessionType).mockReturnValue({ parseTranscript } as unknown as AgentAdapter);
+
+    const display = await getCachedTranscript(facts.sessionType, facts.agentSessionId, parseTranscript);
+    expect(display.entries.at(-1)).toMatchObject({ blocks: [{ type: 'text', text: verdict }] });
+    resetForTests();
+    const reply = await transcriptHandlers['transcript.finalReply']({ facts, remoteTargets: [] }, context);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+    expect(parseTranscript).toHaveBeenCalledTimes(2);
+    expect(parseMarkdown).not.toHaveBeenCalled();
   });
 
   it('answers null, reading nothing, for a session type no adapter handles', async () => {

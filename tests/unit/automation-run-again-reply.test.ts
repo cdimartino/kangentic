@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AutomationTrigger } from '../../src/shared/types';
+import type { AgentReply } from '../../src/main/agent/shared/agent-reply';
 
 const hoisted = vi.hoisted(() => ({
   trigger: 'turn_end' as AutomationTrigger,
@@ -16,7 +17,7 @@ const hoisted = vi.hoisted(() => ({
   /** The task's session once the lock is held, when a queued move changed it. */
   sessionIdInLock: undefined as string | null | undefined,
   taskReads: 0,
-  reply: { text: 'The review is done.\n\nVerdict: Ready', uuid: 'reply-1', ts: 0 } as { text: string; uuid: string; ts: number } | null,
+  reply: { text: 'The review is done.\n\nVerdict: Ready', uuid: 'reply-1', ts: 0 } as AgentReply | null,
   readFinalReply: vi.fn(),
   /** The retrieval worker call the REAL reader makes, for the one test that lets it run. */
   retrievalCall: vi.fn(),
@@ -122,6 +123,17 @@ describe('runAutomationAgain: the reply a turn-end row is judged against', () =>
     expect(result.ok).toBe(true);
     expect(hoisted.readFinalReply).toHaveBeenCalledWith({ sessionId: 'session-live-1' }, expect.anything());
     expect(agentReplyPassed()).toBe('The review is done.\n\nVerdict: Ready');
+  });
+
+  it('passes the captured matching line alongside the complete reply', async () => {
+    const text = 'Earlier commentary.\n\nVerdict: Ready';
+    hoisted.reply = { text, finalLine: '</oai-mem-citation>', uuid: 'reply-1', ts: 0 };
+    await runAutomationAgain(makeContext() as never, 'proj-test', 'task-rerun-0002', 'row-move');
+
+    expect(hoisted.executeSingleAutomation.mock.calls[0][3]).toMatchObject({
+      agentReply: text,
+      agentReplyFinalLine: '</oai-mem-citation>',
+    });
   });
 
   it('asks the retrieval worker for the latest reply with no anchor, since a re-run is no turn to start from', async () => {

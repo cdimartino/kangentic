@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,9 @@ import { walkHistoryPages } from './helpers/history-page-tiling';
 import { chunkTranscript } from '../../src/main/retrieval/conversation/transcript-chunker';
 import { changedFilesFromChunkTexts } from '../../src/main/retrieval/change/change-record';
 import { CodexAdapter } from '../../src/main/agent/adapters/codex/codex-adapter';
+import { finalAgentReply } from '../../src/main/agent/shared/agent-reply';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
+import { readFinalReply } from '../../src/main/agent/message-trail-read';
 
 describe('patchFilePaths', () => {
   it('names every file an apply_patch hunk touches, in order, once each (apply_patch.lark, 0.163.0)', () => {
@@ -77,6 +80,13 @@ function buildOverCapLines(cap: number, startIndex = 0): { lines: object[]; last
   return { lines, lastLineIndex: lineIndex - 1 };
 }
 
+function assistantMessage(text: string, phase?: 'commentary' | 'partial_answer' | 'final_answer'): object {
+  return {
+    type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+    payload: { type: 'message', role: 'assistant', phase, content: [{ type: 'output_text', text }] },
+  };
+}
+
 function writeFixture(lines: object[]): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-transcript-'));
   const file = path.join(dir, 'rollout.jsonl');
@@ -96,6 +106,270 @@ describe('parseCodexTranscript', () => {
   it('returns [] for a missing file', async () => {
     const entries = await parseCodexTranscript(SESSION_ID, path.join(os.tmpdir(), 'codex-missing.jsonl'));
     expect(entries).toEqual([]);
+  });
+
+  it('routes on a verdict in a Codex rollout with spaced and indented citation sections', async () => {
+    const verdict = 'Verdict: Reverify';
+    const reply = `The head changed.\n\n${verdict}`;
+    const rawReply = [
+      reply, '', '<oai-mem-citation>', '    <citation_entries>', '    example.md:1-2|note=[synthetic citation]',
+      '    </citation_entries>', '', '    <rollout_ids>', '    00000000-0000-4000-8000-000000000001',
+      '    </rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    tmpFile = writeFixture([{
+      type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: rawReply }] },
+    }]);
+
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: rawReply }] });
+    const automationReply = finalAgentReply(entries)?.text;
+    expect(automationReply).toBe(reply);
+    expect(matchFinalLine(verdict, automationReply).met).toBe(true);
+    expect(matchFinalLine(verdict, rawReply).met).toBe(true);
+  });
+
+  it.each([
+    ['a real verdict', '', true],
+    ['a verdict inside a top-level fence through EOF', '\`\`\`\n', false],
+  ])('preserves leading Markdown indentation before %s in a Codex rollout', async (_shape, fence, matches) => {
+    const verdict = 'Verdict: Reverify';
+    const body = `    \`\`\`\n    Example\n\n${fence}${verdict}`;
+    const rawReply = [
+      body, '<oai-mem-citation>', '<citation_entries>', '</citation_entries>',
+      '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    tmpFile = writeFixture([{
+      type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: rawReply }] },
+    }]);
+
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const forwarded = finalAgentReply(entries)?.text;
+    expect(matchFinalLine(verdict, rawReply).met).toBe(matches);
+    expect(matchFinalLine(verdict, forwarded).met).toBe(matches);
+    expect(forwarded).toBe(matches ? body : rawReply);
+    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: rawReply.trim() }] });
+  });
+
+  const citationFooter = '<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
+
+  it('reads a final answer after separate commentary and keeps its own text blocks', async () => {
+    const verdict = 'Verdict: Reverify';
+    tmpFile = writeFixture([
+      {
+        type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+        payload: { type: 'message', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: 'Example:\n\`\`\`' }] },
+      },
+      {
+        type: 'response_item', timestamp: '2026-06-12T10:00:01Z',
+        payload: { type: 'message', role: 'assistant', phase: 'final_answer', content: [
+          { type: 'output_text', text: 'The head changed.\n\n' },
+          { type: 'output_text', text: `${verdict}\n${citationFooter}` },
+        ] },
+      },
+    ]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const reply = finalAgentReply(entries);
+    expect(reply).toEqual({ text: `The head changed.\n\n${verdict}`, uuid: entries[1].uuid, ts: entries[1].ts });
+    expect(matchFinalLine(verdict, reply?.text).met).toBe(true);
+  });
+
+  it.each([true, false])('forwards the partial and final answer when footer present is %s', async (withFooter) => {
+    const summary = '<details>\n<summary>Review context</summary>\n</details>\nThe head changed.';
+    const commentary = 'Progress:\n\`\`\`';
+    const verdict = 'Verdict: Reverify';
+    tmpFile = writeFixture([
+      assistantMessage(`    ${summary}`, 'partial_answer'),
+      assistantMessage(commentary, 'commentary'),
+      assistantMessage(withFooter ? `${verdict}\n${citationFooter}` : verdict, 'final_answer'),
+    ]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const reply = finalAgentReply(entries);
+    expect(reply?.text).toBe(withFooter ? `    ${summary}\n\n${verdict}` : `${summary}\n\n${commentary}\n\n${verdict}`);
+    expect(matchFinalLine(verdict, reply?.text).met).toBe(true);
+  });
+
+  it('cleans a phase-less answer after commentary ending in a fence', async () => {
+    const body = '<details>\n<summary>Review context</summary>\n</details>\nVerdict: Reverify';
+    tmpFile = writeFixture([assistantMessage('Example:\n\`\`\`', 'commentary'), assistantMessage(`${body}\n${citationFooter}`)]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const reply = finalAgentReply(entries);
+    expect(reply?.text).toBe(body);
+    expect(matchFinalLine('Verdict: Reverify', reply?.text).met).toBe(true);
+  });
+
+  it.each([
+    ['partial_answer', 'final_answer'],
+    ['partial_answer', undefined],
+    [undefined, undefined],
+  ] as const)('checks a final footer independently of a prior fence (phases %s, %s)', async (earlierPhase, phase) => {
+    const partial = 'The head changed.\n~~~';
+    const verdict = 'Verdict: Reverify';
+    const terminal = `${verdict}\n${citationFooter}`;
+    tmpFile = writeFixture([
+      assistantMessage(partial, earlierPhase),
+      ...(phase ? [assistantMessage('Checking the head.', 'commentary')] : []),
+      assistantMessage(terminal, phase),
+    ]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(`${partial}\n\n${verdict}`);
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, terminal));
+  });
+
+  it('does not fall back to a commentary verdict after a phase-less footer-only answer', async () => {
+    tmpFile = writeFixture([assistantMessage('Verdict: Reverify', 'commentary'), assistantMessage(citationFooter)]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    expect(finalAgentReply(entries)).toBeNull();
+  });
+
+  it('keeps the established Conversation text for an indented reply without a footer', async () => {
+    tmpFile = writeFixture([{
+      type: 'response_item', timestamp: '2026-06-12T10:00:00Z',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '    A paragraph' }] },
+    }]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    expect(entries[0]).toMatchObject({ blocks: [{ type: 'text', text: 'A paragraph' }] });
+    expect(finalAgentReply(entries)?.text).toBe('A paragraph');
+  });
+
+  it('joins the display text of two footer-free records', async () => {
+    tmpFile = writeFixture([assistantMessage('First paragraph.'), assistantMessage('    Second paragraph.')]);
+    expect(finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile))?.text)
+      .toBe('First paragraph.\n\nSecond paragraph.');
+  });
+
+  it.each([
+    ['Earlier commentary.', 'commentary', 'final_answer'],
+    ['Earlier commentary.\n```', 'commentary', 'final_answer'],
+    ['Earlier text.\n```', undefined, undefined],
+  ] as const)(
+    'keeps a separate literal citation example after %j (phases %s, %s)', async (earlier, earlierPhase, phase) => {
+      const verdict = 'Verdict: Reverify';
+      const literal = `\`\`\`\n${verdict}\n${citationFooter}`;
+      tmpFile = writeFixture([assistantMessage(earlier, earlierPhase), assistantMessage(literal, phase)]);
+      const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+      expect(reply?.text).toBe(`${earlier}\n\n${literal}`);
+      expect(matchFinalLine(verdict, literal).met).toBe(false);
+      expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, literal));
+    },
+  );
+
+  it.each([
+    ['a paragraph with an inline disclosure close', '<details>\n<summary>Review context</summary>\n\nThe head changed.</details>'],
+    ['a list item with an inline disclosure close', '<details>\n\n- Review complete.</details>'],
+    ['an inline JSX example', 'Use the <StatusBadge /> component.'],
+    ['multiple self-closing JSX controls', 'Use <textarea /> for notes and <select /> for a choice.'],
+    ['a capitalized JSX name that is also an HTML tag', 'Use the <Button /> component.'],
+    ['a standalone JSX tag on the preceding line', '<StatusBadge />', '\n'],
+    ['a standalone intrinsic JSX tag on the preceding line', '<div />', '\n'],
+    ['a JSX tag with a quoted angle bracket', 'Use the <StatusBadge label="A > B" /> component.'],
+    ['a list HTML block that closes an outer disclosure', '<details>\n\n- <div>\n  </details>'],
+    ['an unclosed comment in a block quote', '<details>Reviewed.</details>\n\n> <!-- draft comment'],
+    ['an unclosed raw-text element in a list item', '<details>Reviewed.</details>\n\n- <textarea>'],
+    ['an unclosed select in a block quote', '<details>Reviewed.</details>\n\n> <select>'],
+    ['an unclosed template in a list item', '<details>Reviewed.</details>\n\n- <template>'],
+    ['a paragraph ended by a self-closing horizontal rule', '<p>Notes\n<hr />'],
+    ['a paragraph followed by a Markdown list', '<p>Notes\n\n- <div>List contents</div>'],
+    ['a paragraph followed by a Markdown quote', '<p>Notes\n\n> <div>Quote contents</div>'],
+    ['a paragraph followed by a Markdown heading', '<p>Notes\n\n## Review summary'],
+    ['an HTML paragraph followed by a plain paragraph', '<p>Notes\n\nReviewed.'],
+    ['an HTML paragraph followed by the verdict paragraph', '<p>Notes'],
+    ['a paragraph followed by a closed code fence', '<p>Notes\n\n~~~text\nReviewed.\n~~~'],
+    ['a paragraph followed by a Markdown rule', '<p>Notes\n\n---'],
+    ['an explicit disclosure close after a quoted table', '<details>\n\n> <table><tr><td>Example orphan tag: </details></td></tr></table>\n\n</details>'],
+    ['an unfinished quoted tag', '<details>Reviewed.</details>\n\n> <textarea\n>   name="notes"'],
+    ['a double-escaped script in a quote', '<details>Reviewed.</details>\n\n> <script><!--<script>'],
+    ['an explicitly closed disclosure with a nested quote', '<details>\n\n- <details>\n  <summary>Inner</summary>\n\n  > <em>Annotated.</em>\n\n  </details>\n\n</details>'],
+  ])('forwards the real verdict without the footer after %s', async (_shape, prefix, separator = '\n\n') => {
+    const verdict = 'Verdict: Reverify';
+    const body = `${prefix}${separator}${verdict}`;
+    const terminal = `${body}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(terminal, 'final_answer')]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(body);
+    expect(matchFinalLine(verdict, terminal).met).toBe(true);
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, terminal));
+    const file = tmpFile;
+    const facts = { sessionType: 'codex_agent', agentSessionId: file, cwd: path.dirname(file) };
+    const parseTranscript = vi.fn(async () => ({ entries: await parseCodexTranscript(SESSION_ID, file), sourcePath: file }));
+    const adapter = { parseTranscript };
+    await readFinalReply(adapter, facts);
+    const cached = await readFinalReply(adapter, facts);
+    expect(parseTranscript).toHaveBeenCalledTimes(1);
+    expect(cached?.text).toBe(body);
+    expect(matchFinalLine(verdict, cached).met).toBe(true);
+  });
+
+  it.each([
+    ['a list item', '- Example: <details>Inner</details>', 'Verdict: Reverify'],
+    ['a block quote', '> Example: <details>Inner</details>', 'Needs owner: approve wording?'],
+    ['a table cell in a quote', '> <table><tr><td>Example orphan tag: </details></td></tr></table>', 'Verdict: Reverify'],
+    ['a table cell in a list', '- <table><tr><td>Example orphan tag: </details></td></tr></table>', 'Verdict: Reverify'],
+    ['a list containing a nested quote', '- <details>\n  <summary>Inner</summary>\n\n  > <em>Annotated.</em>\n\n  </details>', 'Verdict: Reverify'],
+  ])('preserves a citation example in an open disclosure with %s', async (_shape, nested, line) => {
+    const text = `<details>\n\n${nested}\n\n${line}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(text)]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(text);
+    expect(matchFinalLine(line, text).met).toBe(false);
+    expect(matchFinalLine(line, reply)).toEqual(matchFinalLine(line, text));
+  });
+
+  it('preserves a literal footer inside an open form with a list-scoped form opener', async () => {
+    const verdict = 'Verdict: Reverify';
+    const text = `<form>\n\n- <form>\n\n${verdict}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(text)]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(text);
+    expect(matchFinalLine(verdict, text).met).toBe(false);
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, text));
+  });
+
+  it.each([0, 37_000])('strips duplicate footers after a %i-character prefix in adjacent Codex records', async (size) => {
+    const verdict = 'Verdict: Reverify';
+    const body = ['A'.repeat(size), verdict].filter(Boolean).join('\n');
+    const answer = `${body}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(answer), assistantMessage(citationFooter)]);
+    const file = tmpFile;
+    const entries = await parseCodexTranscript(SESSION_ID, file);
+    const reply = finalAgentReply(entries);
+    expect(reply).toMatchObject({ text: body, uuid: entries[1].uuid });
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, `${answer}\n\n${citationFooter}`));
+    const facts = { sessionType: 'codex_agent', agentSessionId: file, cwd: path.dirname(file) };
+    const adapter = { parseTranscript: vi.fn(async () => ({ entries, sourcePath: file })) };
+    expect(await readFinalReply(adapter, facts)).toEqual(reply);
+    expect(await readFinalReply(adapter, facts)).toEqual(reply);
+    expect(adapter.parseTranscript).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a literal footer in an earlier record when the last record is footer-only', async () => {
+    const verdict = 'Verdict: Reverify';
+    const example = `~~~text\n${verdict}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(example), assistantMessage(citationFooter)]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(example);
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, example));
+  });
+
+  it('keeps the display text of earlier records before a stray closing tag', async () => {
+    tmpFile = writeFixture([
+      assistantMessage('Review summary.'),
+      assistantMessage('    ## Notes'),
+      assistantMessage('</oai-mem-citation>'),
+    ]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe('Review summary.\n\n## Notes\n\n</oai-mem-citation>');
+  });
+
+  it('keeps an indented malformed opener from becoming a valid citation on replay', async () => {
+    const malformed = `    ${citationFooter}`;
+    const pattern = '!Verdict: Reverify';
+    tmpFile = writeFixture([assistantMessage(malformed), assistantMessage('   ')]);
+    const text = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile))?.text;
+    expect(text).toBe(malformed);
+    expect(matchFinalLine(pattern, malformed).met).toBe(true);
+    expect(matchFinalLine(pattern, text)).toEqual(matchFinalLine(pattern, malformed));
   });
 
   it('skips developer messages and injected user context wrappers', async () => {

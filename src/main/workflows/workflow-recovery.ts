@@ -1049,7 +1049,7 @@ async function judgeCurrentTurn(
     payload,
     columnId: subject.column.id,
     signal: turn.signal,
-    readAgentReply: async () => read.reply?.text ?? null,
+    readAgentReply: async () => read.reply,
     // The attempt runs only on a turn that is over: idle, or held by the
     // background work it left.
     acceptHeld: true,

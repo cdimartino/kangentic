@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { canColumnRun, EXIT_GROUP_BUDGET_MS } from '../../shared/automation-manifest';
 import { englishText } from '../../shared/i18n/english';
-import { matchFinalLine, matchUserMessage, type FinalLineMatch, type UserMessageRead } from '../../shared/final-line-match';
+import { matchFinalLine } from '../../shared/agent-final-line-match';
+import { matchUserMessage, type FinalLineMatch, type UserMessageRead } from '../../shared/final-line-match';
 import type { AutomationRunStatus, AutomationType, ColumnAutomation, Swimlane } from '../../shared/types';
 import type { AutomationRunRepository, RunConditionAnswer } from '../db/repositories/automation-run-repository';
 import { automationRegistry, type AutomationRegistry } from './automation-registry';
@@ -9,7 +10,7 @@ import { createChokepointReporter } from '../analytics/handled-report';
 import { applyParkedRevision } from './sent-message-runs';
 import { userFacingDetailOf } from '../pty/paste-engine';
 import type { ConditionCheckLimits } from './condition-check/condition-check';
-import { interpolateAutomationConfig, interpolateTextMatch } from './interpolate-config';
+import { interpolateAutomationConfig, interpolateTextMatch, prepareAutomationConfig } from './interpolate-config';
 import { hasCondition, hasFinalLine, hasFrequencyLimit, rowMatchesTaskFilter, textMatchSourceOf } from './row-guards';
 import type { AutomationContext, PendingPrompt } from './shared/automation-adapter';
 import {
@@ -186,6 +187,8 @@ export interface RunAutomationsOptions {
    * final message; a Text match is never stored there, so none is checked.
    */
   agentReply?: string | null;
+  /** A line captured before separate reply records were joined for display. */
+  agentReplyFinalLine?: string;
   /**
    * Turn end only: the user's messages in the turn (#1078), read for the
    * rows whose Text match is on it (`hasUserTextMatch`). Absent or unreadable,
@@ -434,7 +437,7 @@ export async function runAutomations(options: RunAutomationsOptions): Promise<Au
       const patterns = interpolateTextMatch(automation.final_line, context.templateVars);
       const match = textMatchSourceOf(automation) === 'user'
         ? matchUserMessage(patterns, options.userMessage ?? { readable: false })
-        : matchFinalLine(patterns, options.agentReply);
+        : matchFinalLine(patterns, options.agentReplyFinalLine ?? options.agentReply);
       started.finalLine = match;
       if (!match.met) {
         const reason = textMatchNotMetReason(match);
@@ -555,8 +558,8 @@ export async function runAutomations(options: RunAutomationsOptions): Promise<Au
       const combined = AbortSignal.any([signal, timeout.signal]);
 
       try {
-        const config = interpolateAutomationConfig(automation.config, adapter.manifest.fields, context.templateVars);
-        const outcome = await adapter.execute(config, { ...context, runId, signal: combined, automationName: automation.name });
+        const { config, fitScript } = prepareAutomationConfig(automation.config, adapter.manifest.fields, context.templateVars);
+        const outcome = await adapter.execute(config, { ...context, fitScript, runId, signal: combined, automationName: automation.name });
         runs.finish(runId, 'succeeded', outcome.detail, attempt);
         record('succeeded', outcome.detail);
         // A message handed off for delivery whose outcome came back first.

@@ -130,6 +130,8 @@ export interface AutomationContext {
   runId: string;
   /** The running automation's own name, for a record it writes (the reason on a move it makes). */
   automationName?: string;
+  /** Ask the runner to fit inline reply substitutions to a launch target's limit. */
+  fitScript?: (fits: (script: string) => boolean) => string;
   onProgress?: (phase: string) => void;
 }
 
