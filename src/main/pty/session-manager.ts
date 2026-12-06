@@ -48,6 +48,7 @@ import { AgentBatchShimUnresolvedError, AgentStartRefusedError } from './spawn/p
 import type { RemoteHostRequest, RemoteSessionRoute } from '../remote/protocol/messages';
 import type { RemoteSessionRelay } from '../remote/remote-session-relay';
 import type { LiveSpawnRefusalSettler } from '../remote/live-spawn-refusal';
+import { retrievalClient } from '../retrieval/retrieval-client';
 import type { WriteOrigin } from './prompt-draft-ledger';
 import type { RendererPort } from './host/protocol';
 import type { ScrollbackInvokeResult } from '../../shared/pty-port-protocol';
@@ -996,14 +997,7 @@ export class SessionManager extends EventEmitter {
           transcriptAnchor: this.takeTurnAnchor(sessionId, turnStartedAt),
           ...(heldReported ? { heldReported: true } : {}),
         };
-        try {
-          this.emit('turn-ended', payload);
-        } catch (error) {
-          // A listener that throws stops the ones after it: the column's turn-end
-          // automations and the workflow's step check never run for this turn.
-          sessionManagerReporter.report(error, { tags: { stage: 'turn_ended_listener' } });
-          console.error(`[SESSION] turn-ended listener threw for ${sessionId.slice(0, 8)}:`, error);
-        }
+        this.emitCompletedTurn('turn-ended', payload);
       },
       // The turn ended and only background work it left holds the session.
       // The anchor is read, not taken: the drain's own turn end takes it, and a
@@ -1021,14 +1015,7 @@ export class SessionManager extends EventEmitter {
           workSerial,
           transcriptAnchor: this.peekTurnAnchor(sessionId, turnStartedAt),
         };
-        try {
-          this.emit('turn-ended-held', payload);
-        } catch (error) {
-          // As above, for the turn end reported while background work holds the
-          // session: its listeners after the one that threw never hear of it.
-          sessionManagerReporter.report(error, { tags: { stage: 'turn_ended_held_listener' } });
-          console.error(`[SESSION] turn-ended-held listener threw for ${sessionId.slice(0, 8)}:`, error);
-        }
+        this.emitCompletedTurn('turn-ended-held', payload);
       },
       onTurnStarted: (sessionId, turnStartedAt, cause) => this.noteTurnStarted(sessionId, turnStartedAt, cause),
       onEvent: (sessionId, event) => {
@@ -6071,6 +6058,35 @@ export class SessionManager extends EventEmitter {
   isLatestTurn(sessionId: string, workSerial: number): boolean {
     const current = this.telemetry.getWorkSerial(sessionId);
     return current !== undefined && current === workSerial;
+  }
+
+  private emitCompletedTurn(event: 'turn-ended' | 'turn-ended-held', payload: TurnEndedPayload): void {
+    const session = this.registry.get(payload.sessionId);
+    if (!session) return;
+    const emit = () => {
+      try {
+        this.emit(event, payload);
+      } catch (error) {
+        sessionManagerReporter.report(error, {
+          tags: { stage: event === 'turn-ended' ? 'turn_ended_listener' : 'turn_ended_held_listener' },
+        });
+        console.error(`[SESSION] ${event} listener threw for ${payload.sessionId.slice(0, 8)}:`, error);
+      }
+    };
+    if (!session.agentParser?.runtime?.confirmTurnEnd) {
+      emit();
+      return;
+    }
+    if (!session.agentName || !payload.agentSessionId || payload.turnStartedAt === null) return;
+    void retrievalClient.call('transcript.confirmTurnEnd', {
+      agentName: session.agentName,
+      agentSessionId: payload.agentSessionId,
+      turnStartedAt: payload.turnStartedAt,
+    }).then((confirmed) => {
+      if (confirmed && this.registry.get(payload.sessionId) === session && this.isLatestTurn(payload.sessionId, payload.workSerial)) emit();
+    }).catch(() => {
+      // report-ok: retrieval owns worker failures. No durable confirmation means no automation.
+    });
   }
 
   /**

@@ -15,6 +15,7 @@ import { pullHostFilesFor, pushHostFilesForSpawn, withHostFilePull, type HostFil
 import { resolveSpawnCli } from '../../remote/remote-launch';
 import type { TaskRepository } from '../../db/repositories/task-repository';
 import { runSpawnPreamble, resolveEffectivePermissionMode, keepsSessionPermissionMode, projectModelDefaultsApply } from '../spawn-preamble';
+import { confirmResumeTarget } from '../../agent/shared/confirm-resume-target';
 import { applyProfileToLane, findTaskProfile } from '../column-strategy';
 import { sessionOutputPaths } from '../session-paths';
 import { notePlanApprovalSpawn, planSpawnNeedsBypass } from '../../plan-approval/plan-approval-spawns';
@@ -502,6 +503,7 @@ async function prepareSpawnWithPull(hostFilePull: HostFilePull, input: {
     ),
   };
 
+  if (commandOptions.resume && adapter.runtime?.confirmResumeTarget) await confirmResumeTarget(adapter, commandOptions);
   const command = adapter.buildCommand(commandOptions);
   notePlanApprovalSpawn(sessionRecordId, { sessionDir, bypassAvailable });
   // A conversation made on an agent server for this spawn, which no caller will

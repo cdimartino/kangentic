@@ -57,6 +57,7 @@ import { appendCallerSession } from '../agent/mcp-http/caller-url';
 import { getDevPortForTask } from '../dev-ports/dev-port-allocator';
 import { retireRecord } from './session-lifecycle';
 import { keepsSessionPermissionMode, resolveEffectivePermissionMode } from './spawn-preamble';
+import { confirmResumeTarget } from '../agent/shared/confirm-resume-target';
 import { resolveSpawnIntent } from './spawn-intent';
 import { agentCwdFor } from './agent-cwd';
 import { migrateResumeCwdIfRenamed } from './resume-cwd-migration';
@@ -1294,6 +1295,9 @@ export class TransitionEngine {
     const { statusOutputPath, eventsOutputPath, shell, promptKeptOff } = launch;
     // The opening as launched: the follow-up is in it when it fit.
     prompt = launch.prompt;
+    if (launch.commandOptions.resume && adapter.runtime?.confirmResumeTarget) {
+      await confirmResumeTarget(adapter, launch.commandOptions);
+    }
     let preparedLaunch: ReturnType<TransitionEngine['prepareLaunch']>;
     try {
       preparedLaunch = this.prepareLaunch(adapter, launch, ptySessionId, cwd, signal);
