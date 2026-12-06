@@ -81,9 +81,14 @@ export async function localScriptArgumentLimit(env: Record<string, string>): Pro
   posixArgumentLimit ??= execFileAsync('/usr/bin/getconf', ['ARG_MAX'], { timeout: 2_000 })
     .then(({ stdout }) => {
       const limit = Number(stdout.trim());
-      return Number.isSafeInteger(limit) && limit > 0 ? limit : fallback;
+      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('getconf did not return a positive argument limit.');
+      return limit;
     })
-    .catch(() => fallback); // report-ok: use the conservative platform limit if getconf is unavailable.
+    .catch(() => {
+      // report-ok: this launch uses the conservative limit, and the next can probe again.
+      posixArgumentLimit = undefined;
+      return fallback;
+    });
   const environmentBytes = Object.entries(env).reduce((bytes, [name, value]) => (
     bytes + Buffer.byteLength(name) + Buffer.byteLength(value) + 2 + 8
   ), 0);

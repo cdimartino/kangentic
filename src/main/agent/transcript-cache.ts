@@ -82,6 +82,8 @@ function clampEntry(entry: TranscriptEntry): TranscriptEntry {
       break;
   }
   clampedByParsed.set(entry, clamped);
+  // Final-reply assembly can receive the display copy and clamp it again.
+  if (clamped !== entry) clampedByParsed.set(clamped, clamped);
   return clamped;
 }
 

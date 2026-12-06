@@ -117,6 +117,33 @@ describe('transcript.finalReply', () => {
     expect(requestedStarts).toEqual([0]);
   });
 
+  it.each([false, true])('keeps the original Codex truncation marker (display read first: %s)', async (displayFirst) => {
+    const text = 'A'.repeat(37_000);
+    const marker = '[truncated 17000 chars]';
+    const expected = `${text.slice(0, MAX_SPAN_CHARS)}\n${marker}`;
+    const file = path.join(tmpDir, 'codex-rollout.jsonl');
+    fs.writeFileSync(file, JSON.stringify({
+      timestamp: '2026-06-12T10:00:00Z',
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+    }) + '\n');
+    const facts = { ...FACTS, sessionType: 'codex_agent' };
+    const parseTranscript = vi.fn(async () => ({
+      entries: await parseCodexTranscript(facts.agentSessionId, file),
+      sourcePath: file,
+    }));
+    vi.mocked(agentRegistry.getBySessionType).mockReturnValue({ parseTranscript } as unknown as AgentAdapter);
+    if (displayFirst) await getCachedTranscript(facts.sessionType, facts.agentSessionId, parseTranscript);
+
+    for (let read = 0; read < 2; read += 1) {
+      const reply = await transcriptHandlers['transcript.finalReply']({ facts, remoteTargets: [] }, context);
+      expect(reply?.text.endsWith(marker)).toBe(true);
+      expect(reply?.text).toBe(expected);
+      expect(matchFinalLine(marker, reply).met).toBe(true);
+    }
+    expect(parseTranscript).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])('routes a Codex reply across the display cap (display read first: %s)', async (displayFirst) => {
     const verdict = 'Verdict: Reverify';
     const answer = `${'A'.repeat(MAX_SPAN_CHARS - 200)}\n${verdict}`;
