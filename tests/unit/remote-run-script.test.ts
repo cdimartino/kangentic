@@ -14,6 +14,7 @@ import { resetForTests } from '../../src/main/agent/transcript-cache';
 import { finalMatchLine, matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { buildConditionPrompt } from '../../src/main/automations/condition-check/condition-prompt';
 import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
+import { interpolateAutomationConfig } from '../../src/main/automations/interpolate-config';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 import { runHostCommand } from '../../src/main/remote/helper/host-command';
 import { setRemoteProjectLookup } from '../../src/main/remote/host-paths';
@@ -104,7 +105,7 @@ describe('a script on a remote project', () => {
   });
 
   it.each([
-    ['a long complete footer', 38_000, true],
+    ['a long complete footer', 46_000, true],
     ['a long malformed footer', 38_000, false],
     ['a complete footer below the character cap but over the byte limit', 11_000, true],
   ] as const)('bounds %s for SSH without changing its match line', async (_name, repeat, complete) => {
@@ -148,6 +149,19 @@ describe('a script on a remote project', () => {
       expect(Buffer.byteLength(environmentReply ?? '') + Buffer.byteLength('KANGENTIC_AGENT_REPLY')).toBeLessThanOrEqual(32 * 1024);
       expect(Buffer.from(environmentReply ?? '').toString('utf8')).toBe(environmentReply);
       if (complete) {
+        const variables = { agentReply: reply?.text ?? '' };
+        const config = interpolateAutomationConfig(
+          { script: 'test -n "{{agentReply}}" && test -n "{{agentReply}}"' },
+          runScriptAdapter.manifest.fields,
+          variables,
+        );
+        const run = vi.fn(async (_request: HostCommandRequest) => ({ code: 0, stdout: '', stderr: '', timedOut: false }));
+        setHostAccessLookup(() => access(run));
+        await runScriptAdapter.execute(config, contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, variables));
+        const script = run.mock.calls[0][0].args?.[3] ?? '';
+        expect(Buffer.byteLength(script)).toBeLessThan(128 * 1024);
+        expect(script).toMatch(/^test -n "Review summary: €+" && test -n "Review summary: €+"$/);
+
         const prompt = buildConditionPrompt({
           task: { title: 'Review', description: '', labels: [], prUrl: null, prState: null, prMergeReadiness: null },
           column: 'Review',
@@ -165,13 +179,13 @@ describe('a script on a remote project', () => {
     }
   });
 
-  it('keeps the complete final record after a large partial record when the combined reply fits SSH', async () => {
+  it.each([21_000, 37_000])('keeps the complete final record after a %i-character partial record on SSH', async (repeat) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cached-remote-adjacent-replies-'));
     try {
       const verdict = 'Verdict: Reverify';
       const finalAnswer = `The decisive answer is ready.\n${verdict}`;
       const records = [
-        { phase: 'partial_answer', text: `${'A'.repeat(21_000)}\n</oai-mem-citation>` },
+        { phase: 'partial_answer', text: `${'A'.repeat(repeat)}\n</oai-mem-citation>` },
         { phase: 'final_answer', text: finalAnswer },
       ];
       const file = path.join(directory, 'rollout.jsonl');
@@ -188,18 +202,18 @@ describe('a script on a remote project', () => {
       const fresh = await readFinalReply({ parseTranscript }, facts);
       const cached = await readFinalReply({ parseTranscript }, facts);
       expect(parseTranscript).toHaveBeenCalledTimes(1);
+      const run = vi.fn(async (_request: HostCommandRequest) => ({ code: 0, stdout: '', stderr: '', timedOut: false }));
+      setHostAccessLookup(() => access(run));
       for (const reply of [fresh, cached]) {
         expect(matchFinalLine(verdict, reply).met).toBe(true);
         expect(reply?.text.endsWith(finalAnswer)).toBe(true);
+        await runScriptAdapter.execute(
+          { script: 'exit 0' },
+          contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, { agentReply: reply?.text ?? '' }),
+        );
+        expect(run.mock.lastCall?.[0].env?.KANGENTIC_AGENT_REPLY).toBe(reply?.text);
+        expect(run.mock.lastCall?.[0].env?.KANGENTIC_AGENT_REPLY?.endsWith(finalAnswer)).toBe(true);
       }
-
-      const run = vi.fn(async (_request: HostCommandRequest) => ({ code: 0, stdout: '', stderr: '', timedOut: false }));
-      setHostAccessLookup(() => access(run));
-      await runScriptAdapter.execute(
-        { script: 'exit 0' },
-        contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, { agentReply: cached?.text ?? '' }),
-      );
-      expect(run.mock.calls[0][0].env?.KANGENTIC_AGENT_REPLY).toBe(cached?.text);
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }

@@ -5,6 +5,7 @@ import { englishI18n } from '../../../../shared/i18n/english';
 import { resolveScriptInvocation } from '../../../pty/spawn/script-invocation';
 import { resolveShellLaunch } from '../../../pty/spawn/shell-launch';
 import { childProcessEnv } from '../../../shared/child-env';
+import { clipScriptReply, LOCAL_SCRIPT_REPLY_BYTES } from '../../../shared/script-reply';
 import { childHasExited, killChildTreeByPid } from '../../../shared/child-tree-stop';
 import { spawnOffMain } from '../../../utility-process/off-main-spawn';
 import type { AutomationAdapter, AutomationContext, AutomationOutcome } from '../../shared/automation-adapter';
@@ -116,10 +117,12 @@ function resolveTimeoutMs(config: AutomationConfig): number {
  * characters that could break out, which is lossy; an environment variable is
  * not, so `"$KANGENTIC_TITLE"` gets the exact title on every shell.
  */
-function scriptEnvironment(context: AutomationContext): Record<string, string> {
+function scriptEnvironment(context: AutomationContext, local = false): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(context.templateVars)) {
-    env[`KANGENTIC_${toScreamingSnakeCase(name)}`] = value;
+    env[`KANGENTIC_${toScreamingSnakeCase(name)}`] = local && name === 'agentReply'
+      ? clipScriptReply(value, LOCAL_SCRIPT_REPLY_BYTES)
+      : value;
   }
   return env;
 }
@@ -167,7 +170,7 @@ function runToCompletion(options: {
     const run = spawnOffMain(launch.file, launch.args, {
       cwd: context.cwd,
       // A script can start anything, so no Crashpad pipe name (child-env.ts).
-      env: childProcessEnv(scriptEnvironment(context)),
+      env: childProcessEnv(scriptEnvironment(context, true)),
       // Nothing reads the output, and an unread pipe fills and blocks a chatty
       // script. `ignore` closes stdin too, so a script that prompts fails fast
       // instead of waiting out its whole budget.

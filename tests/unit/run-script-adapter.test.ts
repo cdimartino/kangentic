@@ -14,11 +14,15 @@
  * adapter and assert on the exit code and the wall clock.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
+import { interpolateAutomationConfig } from '../../src/main/automations/interpolate-config';
+import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
+import { readFinalReply } from '../../src/main/agent/message-trail-read';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { resolveScriptInvocation } from '../../src/main/pty/spawn/script-invocation';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 import { AutomationTimeoutError } from '../../src/main/automations/shared/automation-errors';
@@ -46,6 +50,48 @@ function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<st
 }
 
 describe('run_script', () => {
+  it.runIf(process.platform === 'linux').each([
+    ['environment', 'test -n "$KANGENTIC_AGENT_REPLY" && case "$KANGENTIC_AGENT_REPLY" in *oai-mem-citation*) exit 3;; esac'],
+    ['inline', 'test -n "{{agentReply}}"'],
+  ])('launches with an oversized cached Codex reply in the %s on Linux', async (delivery, script) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'local-codex-script-'));
+    try {
+      const verdict = 'Verdict: Reverify';
+      const answer = `Review summary: ${'€'.repeat(46_000)}\n${verdict}`;
+      const text = [
+        answer, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1|note=[synthetic citation]',
+        '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+      ].join('\n');
+      const file = path.join(directory, 'rollout.jsonl');
+      fs.writeFileSync(file, JSON.stringify({
+        timestamp: '2026-06-12T10:00:00Z',
+        type: 'response_item',
+        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+      }) + '\n');
+      const facts = { sessionType: 'codex_agent', agentSessionId: path.basename(directory), cwd: directory };
+      const parseTranscript = vi.fn(async () => ({
+        entries: await parseCodexTranscript(facts.agentSessionId, file), sourcePath: file,
+      }));
+      await readFinalReply({ parseTranscript }, facts);
+      const cached = await readFinalReply({ parseTranscript }, facts);
+      expect(parseTranscript).toHaveBeenCalledTimes(1);
+      expect(matchFinalLine(verdict, cached).met).toBe(true);
+      expect(cached?.text).toBe(answer);
+      expect(Buffer.byteLength(cached?.text ?? '')).toBeGreaterThan(128 * 1024);
+
+      const templateVars = { agentReply: cached?.text ?? '' };
+      const config = interpolateAutomationConfig({ script }, runScriptAdapter.manifest.fields, templateVars);
+      if (delivery === 'inline') {
+        expect(Buffer.byteLength(config.script ?? '')).toBeLessThan(128 * 1024);
+        expect(config.script).toMatch(/^test -n "Review summary: €+"$/);
+      }
+      const result = await runScriptAdapter.execute(config, makeContext({ templateVars }));
+      expect(result.detail).toBe('exit 0');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('resolves as soon as a fast script exits, not when its budget expires', async () => {
     const startedAt = Date.now();
     // A 1-minute budget. Under the PTY implementation this returned after 60

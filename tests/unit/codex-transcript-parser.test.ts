@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import { changedFilesFromChunkTexts } from '../../src/main/retrieval/change/chan
 import { CodexAdapter } from '../../src/main/agent/adapters/codex/codex-adapter';
 import { finalAgentReply } from '../../src/main/agent/shared/agent-reply';
 import { matchFinalLine } from '../../src/shared/agent-final-line-match';
+import { readFinalReply } from '../../src/main/agent/message-trail-read';
 
 describe('patchFilePaths', () => {
   it('names every file an apply_patch hunk touches, in order, once each (apply_patch.lark, 0.163.0)', () => {
@@ -273,6 +274,7 @@ describe('parseCodexTranscript', () => {
     ['a paragraph followed by a Markdown quote', '<p>Notes\n\n> <div>Quote contents</div>'],
     ['a paragraph followed by a Markdown heading', '<p>Notes\n\n## Review summary'],
     ['an HTML paragraph followed by a plain paragraph', '<p>Notes\n\nReviewed.'],
+    ['an HTML paragraph followed by the verdict paragraph', '<p>Notes'],
     ['a paragraph followed by a closed code fence', '<p>Notes\n\n~~~text\nReviewed.\n~~~'],
     ['a paragraph followed by a Markdown rule', '<p>Notes\n\n---'],
     ['an explicit disclosure close after a quoted table', '<details>\n\n> <table><tr><td>Example orphan tag: </details></td></tr></table>\n\n</details>'],
@@ -288,6 +290,15 @@ describe('parseCodexTranscript', () => {
     expect(reply?.text).toBe(body);
     expect(matchFinalLine(verdict, terminal).met).toBe(true);
     expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, terminal));
+    const file = tmpFile;
+    const facts = { sessionType: 'codex_agent', agentSessionId: file, cwd: path.dirname(file) };
+    const parseTranscript = vi.fn(async () => ({ entries: await parseCodexTranscript(SESSION_ID, file), sourcePath: file }));
+    const adapter = { parseTranscript };
+    await readFinalReply(adapter, facts);
+    const cached = await readFinalReply(adapter, facts);
+    expect(parseTranscript).toHaveBeenCalledTimes(1);
+    expect(cached?.text).toBe(body);
+    expect(matchFinalLine(verdict, cached).met).toBe(true);
   });
 
   it.each([

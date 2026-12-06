@@ -2,6 +2,7 @@ import { applyTemplateEscape } from '../../shared/template-escape';
 import type { AutomationField } from '../../shared/automation-manifest';
 import type { AutomationConfig } from '../../shared/types';
 import { interpolateTemplate } from '../agent/shared/template-utils';
+import { scriptReplyPrefix, SCRIPT_INLINE_BYTES } from '../shared/script-reply';
 
 /**
  * Substitute every template variable in an automation's config, applying each
@@ -35,6 +36,15 @@ export function interpolateAutomationConfig(
     const escaped: Record<string, string> = {};
     for (const [name, value] of Object.entries(variables)) {
       escaped[name] = applyTemplateEscape(value, field.escape);
+    }
+
+    if (field.escape === 'shell' && escaped.agentReply) {
+      const replyUses = raw.split('{{agentReply}}').length - 1;
+      if (replyUses > 0) {
+        const otherBytes = Buffer.byteLength(interpolateTemplate(raw, { ...escaped, agentReply: '' }));
+        const bytesPerReply = Math.max(0, Math.floor((SCRIPT_INLINE_BYTES - otherBytes) / replyUses));
+        escaped.agentReply = scriptReplyPrefix(escaped.agentReply, bytesPerReply);
+      }
     }
 
     (next as Record<string, unknown>)[field.key] = interpolateTemplate(raw, escaped);
