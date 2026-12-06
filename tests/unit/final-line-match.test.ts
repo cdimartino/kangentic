@@ -246,6 +246,8 @@ describe('terminal Codex memory citations', () => {
     ['tilde-fenced example through EOF after a shorter marker', `~~~~xml\n~~~\n${verdict}\n${footer}`],
     ['list-fenced example through EOF', `- \`\`\`xml\n  ${verdict}\n${footer.replace(/^/gm, '  ')}`],
     ['unfenced example in a list item', `- Example\n\n${footer.replace(/^/gm, '  ')}`],
+    ['list-fenced opener with a flush-left closing tag', `- \`\`\`xml\n  ${verdict}\n${footer.replace(/^(?!<\/oai-mem-citation>)/gm, '  ')}`],
+    ['unfenced list opener with a flush-left closing tag', `- Example\n\n  ${verdict}\n\n${footer.replace(/^(?!<\/oai-mem-citation>)/gm, '  ')}`],
     ['top-level fenced example after a closed list fence', `- \`\`\`xml\n  Example\n  \`\`\`\n\n\`\`\`\n${verdict}\n${footer}`],
     ['fenced example after a thematic break', `- - -\n  \`\`\`\n${verdict}\n${footer}`],
     ['example inside an open disclosure', `<details>\n${verdict}\n${footer}`],

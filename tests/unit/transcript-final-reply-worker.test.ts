@@ -158,13 +158,22 @@ describe('transcript.finalReply', () => {
     ].map(([shape, answer]) => ({
       name: `display-warmed flush-left footer after ${shape}`, displayFirst: true, answer, separation: '\n', indent: 0,
     })),
-  ])('routes a Codex reply with $name', async ({ displayFirst, answer, separation, indent }) => {
+    ...[
+      ['a list fence', `- \`\`\`xml\n  ${verdict}`, '\n'],
+      ['an unfenced list item', `- Example\n\n  ${verdict}`, '\n\n'],
+    ].map(([shape, answer, separation]) => ({
+      name: `a display-warmed literal opener inside ${shape} with a flush-left close`,
+      displayFirst: true, answer, separation, indent: 2, preserveFooter: true,
+    })),
+  ])('reads a Codex reply with $name', async ({ displayFirst, answer, separation, indent, preserveFooter = false }) => {
     const footer = [
       '<oai-mem-citation>', '<citation_entries>',
       `example.md:1-3|note=[${'synthetic note '.repeat(60)}]`,
       '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
     ].join('\n');
-    const text = `${answer}${separation}${footer.replace(/^/gm, ' '.repeat(indent))}`;
+    const text = `${answer}${separation}${footer.replace(
+      preserveFooter ? /^(?!<\/oai-mem-citation>)/gm : /^/gm, ' '.repeat(indent),
+    )}`;
     const file = path.join(tmpDir, 'codex-rollout.jsonl');
     fs.writeFileSync(file, JSON.stringify({
       timestamp: '2026-06-12T10:00:00Z',
@@ -185,10 +194,10 @@ describe('transcript.finalReply', () => {
     const display = await readDisplay();
     const cached = await readReply();
 
-    expect(matchFinalLine(verdict, text).met).toBe(true);
+    expect(matchFinalLine(verdict, text).met).toBe(!preserveFooter);
     for (const reply of [fresh, cached]) {
-      expect(reply?.text).toBe(answer);
-      expect(matchFinalLine(verdict, reply).met).toBe(true);
+      expect(reply?.text).toBe(preserveFooter ? text : answer);
+      expect(matchFinalLine(verdict, reply).met).toBe(!preserveFooter);
     }
     expect(parseTranscript).toHaveBeenCalledTimes(1);
     const displayText = text.length > MAX_SPAN_CHARS
