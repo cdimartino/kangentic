@@ -272,6 +272,7 @@ describe('parseCodexTranscript', () => {
     ['a paragraph followed by a Markdown list', '<p>Notes\n\n- <div>List contents</div>'],
     ['a paragraph followed by a Markdown quote', '<p>Notes\n\n> <div>Quote contents</div>'],
     ['a paragraph followed by a Markdown heading', '<p>Notes\n\n## Review summary'],
+    ['an HTML paragraph followed by a plain paragraph', '<p>Notes\n\nReviewed.'],
     ['a paragraph followed by a closed code fence', '<p>Notes\n\n~~~text\nReviewed.\n~~~'],
     ['a paragraph followed by a Markdown rule', '<p>Notes\n\n---'],
     ['an explicit disclosure close after a quoted table', '<details>\n\n> <table><tr><td>Example orphan tag: </details></td></tr></table>\n\n</details>'],

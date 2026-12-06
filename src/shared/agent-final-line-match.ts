@@ -102,7 +102,7 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
     if (type === 'html') {
       const text = scope !== root && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
       scope.push(text);
-    } else if (end <= offset && (type === 'heading' || type === 'code' || type === 'thematicBreak')) {
+    } else if (end <= offset && (type === 'paragraph' || type === 'heading' || type === 'code' || type === 'thematicBreak')) {
       // These rendered blocks implicitly end an open HTML paragraph.
       scope.push('<div></div>');
     }

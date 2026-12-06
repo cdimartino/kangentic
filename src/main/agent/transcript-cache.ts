@@ -1,8 +1,6 @@
 import fs from 'node:fs/promises';
-import { StringDecoder } from 'node:string_decoder';
 import type { TranscriptEntry } from '../../shared/types';
-import { hasMemoryCitationTail, lastWordLine } from '../../shared/agent-final-line-match';
-import { MAX_HOST_SCRIPT_VARIABLE_BYTES } from '../remote/protocol/messages';
+import { hasMemoryCitationTail } from '../../shared/agent-final-line-match';
 import { touchBounded } from './shared/bounded-lru';
 import { timeSyncWork } from '../diagnostics/event-loop-lag';
 import { parseWindowBytes } from './shared/transcript-truncation';
@@ -46,9 +44,9 @@ export const MAX_SPAN_CHARS = 20_000;
 const CACHE_LIMIT = 64;
 const CACHE_BYTE_BUDGET = 192 * 1024 * 1024;
 
-export function clampSpan(text: string, maxChars = MAX_SPAN_CHARS): string {
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, maxChars)}\n[truncated ${text.length - maxChars} chars]`;
+export function clampSpan(text: string): string {
+  if (text.length <= MAX_SPAN_CHARS) return text;
+  return `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]`;
 }
 
 function hasOversizedCitationSpan(entry: TranscriptEntry): boolean {
@@ -215,17 +213,7 @@ export async function getCachedAgentReply(
   parse: () => Promise<ParsedTranscriptResult>,
 ): Promise<AgentReply | null> {
   const { entries } = await getCachedTranscript(sessionType, agentSessionId, parse, 'final-reply');
-  const reply = timeSyncWork('transcript:final-reply', () => finalAgentReply(entries));
-  if (!reply || !entries.some(hasOversizedCitationSpan)) return reply;
-
-  const maxBytes = MAX_HOST_SCRIPT_VARIABLE_BYTES - Buffer.byteLength('KANGENTIC_AGENT_REPLY');
-  if (reply.text.length <= MAX_SPAN_CHARS && Buffer.byteLength(reply.text) <= maxBytes) return reply;
-
-  // Keep the match line before restoring the forwarding cap, with room for the truncation marker.
-  const finalLine = reply.finalLine ?? lastWordLine(reply.text);
-  const capped = reply.text.slice(0, MAX_SPAN_CHARS).replace(/[\uD800-\uDBFF]$/, '');
-  const prefix = new StringDecoder('utf8').write(Buffer.from(capped).subarray(0, maxBytes - 32));
-  return { ...reply, text: finalLine === null ? prefix : clampSpan(reply.text, prefix.length), finalLine: finalLine ?? undefined };
+  return timeSyncWork('transcript:final-reply', () => finalAgentReply(entries));
 }
 
 /**
