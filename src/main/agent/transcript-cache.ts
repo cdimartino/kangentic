@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import type { TranscriptEntry } from '../../shared/types';
+import { hasMemoryCitationTail } from '../../shared/agent-final-line-match';
 import { touchBounded } from './shared/bounded-lru';
 import { timeSyncWork } from '../diagnostics/event-loop-lag';
 import { parseWindowBytes } from './shared/transcript-truncation';
+import { finalAgentReplyEntries } from './shared/agent-reply';
 
 /** Per-block/content clamp so a multi-MB transcript never ships whole over IPC
  *  into React state. Individual spans over this are truncated with a marker.
@@ -98,6 +100,7 @@ interface CacheRecord {
   /** The conversation's size in its adapter's position unit (the file's size by default). */
   totalPosition: number;
   truncatedEntries: TranscriptEntry[];
+  replyEntries: TranscriptEntry[];
 }
 
 const cache = new Map<string, CacheRecord>();
@@ -136,7 +139,7 @@ export interface ParsedTranscriptResult {
 /**
  * Stat-validated per-file result cache wrapping an adapter's `parseTranscript`
  * call. On a cache hit (the previously-parsed file's path/mtime/size are
- * unchanged), returns the SAME `truncatedEntries` array reference with zero
+ * unchanged), returns the SAME display array reference with zero
  * parsing - this is what lets the task-level stitch memo (see
  * `transcript-service.ts`) and the renderer's row reconciler skip their own
  * re-work when a live-poll tick finds nothing new.
@@ -152,6 +155,7 @@ export async function getCachedTranscript(
   sessionType: string,
   agentSessionId: string,
   parse: () => Promise<ParsedTranscriptResult>,
+  view: 'display' | 'final-reply' = 'display',
 ): Promise<ParsedTranscriptResult> {
   const key = `${sessionType}:${agentSessionId}`;
   const cached = cache.get(key);
@@ -165,19 +169,26 @@ export async function getCachedTranscript(
     }
     if (stat && stat.mtimeMs === cached.mtimeMs && stat.size === cached.size) {
       touch(key, cached);
-      return { entries: cached.truncatedEntries, sourcePath: cached.sourcePath, totalPosition: cached.totalPosition };
+      const entries = view === 'final-reply' ? cached.replyEntries : cached.truncatedEntries;
+      return { entries, sourcePath: cached.sourcePath, totalPosition: cached.totalPosition };
     }
   }
 
   const parsed = await parse();
   const truncatedEntries = timeSyncWork('transcript:truncate', () => truncateEntries(parsed.entries));
+  // Keep raw citation candidates only in the final reply so the display cap cannot cut their footer.
+  const replyEntries = finalAgentReplyEntries(parsed.entries).map((entry) => (
+    entry.kind === 'assistant' && entry.blocks.some((block) => block.type === 'text' && hasMemoryCitationTail(block.text))
+      ? entry
+      : clampEntry(entry)
+  ));
 
   let totalPosition = parsed.totalPosition;
   if (parsed.sourcePath) {
     try {
       const stat = await fs.stat(parsed.sourcePath);
       totalPosition ??= stat.size;
-      touch(key, { sourcePath: parsed.sourcePath, mtimeMs: stat.mtimeMs, size: stat.size, totalPosition, truncatedEntries });
+      touch(key, { sourcePath: parsed.sourcePath, mtimeMs: stat.mtimeMs, size: stat.size, totalPosition, truncatedEntries, replyEntries });
     } catch {
       // File disappeared between the parse and this stat (a genuine race, or
       // the parser located a path that does not actually exist): nothing
@@ -189,7 +200,7 @@ export async function getCachedTranscript(
     cache.delete(key);
   }
 
-  return { entries: truncatedEntries, sourcePath: parsed.sourcePath, totalPosition };
+  return { entries: view === 'final-reply' ? replyEntries : truncatedEntries, sourcePath: parsed.sourcePath, totalPosition };
 }
 
 /**

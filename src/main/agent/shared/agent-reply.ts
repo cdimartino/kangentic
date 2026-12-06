@@ -120,7 +120,8 @@ export interface TurnUserMessages {
   interruptedAfter?: number;
 }
 
-export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentReply | null {
+/** Select the reply's records before any display truncation changes their text. */
+export function finalAgentReplyEntries(entries: ReadonlyArray<TranscriptEntry>): TranscriptEntry[] {
   // The newest assistant entry with text, after the last real prompt.
   let lastIndex = -1;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -131,14 +132,21 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
       break;
     }
   }
-  if (lastIndex < 0) return null;
+  if (lastIndex < 0) return [];
 
   // The run of assistant entries it ends: the other blocks of the same message.
   // A tool result, user line, or system line ends the run.
   let firstIndex = lastIndex;
   while (firstIndex > 0 && entries[firstIndex - 1].kind === 'assistant') firstIndex -= 1;
-  const parts = entries
-    .slice(firstIndex, lastIndex + 1)
+  return entries.slice(firstIndex, lastIndex + 1);
+}
+
+export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentReply | null {
+  const replyEntries = finalAgentReplyEntries(entries);
+  const last = replyEntries.at(-1);
+  if (!last) return null;
+
+  const parts = replyEntries
     .filter((entry) => entry.kind === 'assistant')
     .map((entry) => {
       const text = textOf(entry);
@@ -172,7 +180,6 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
     text = parts.map((part) => part.text).join('\n\n').trim();
   }
   if (!text) return null;
-  const last = entries[lastIndex];
   // A retained citation-shaped example was already checked at its record boundary.
   const finalLine = hasMemoryCitationTail(text) ? lastWordLine(text) : null;
   return { text, uuid: last.uuid, ts: last.ts, ...(finalLine !== null ? { finalLine } : {}) };

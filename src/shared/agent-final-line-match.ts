@@ -1,5 +1,5 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { Parser, defaultTreeAdapter, type DefaultTreeAdapterMap, type Token } from 'parse5';
+import { Parser, defaultTreeAdapter, html, type DefaultTreeAdapterMap, type Token } from 'parse5';
 import { normalizeForMatch, shownFinalLine, TEXT_MATCH_NO_REPLY_REASON, textMatchMatches, type FinalLineMatch } from './final-line-match';
 
 // Reply parsing stays outside the renderer's static graph, unlike pattern editing.
@@ -73,7 +73,9 @@ function outerClosingTags(text: string): string {
   const onEndTag = parser.onEndTag.bind(parser);
   let previous: Token.TagToken | undefined;
   parser.onEndTag = (token) => {
-    if (token !== previous && !openTags.has(token.tagName) && !openTags.has('select') && !openTags.has('template')) {
+    // The fragment root is out of scope inside a table cell, template or other HTML scope boundary.
+    if (token !== previous && !openTags.has(token.tagName) && !openTags.has('select')
+      && parser.openElements.hasInScope(html.TAG_ID.HTML)) {
       closers.push(`</${token.tagName}>`);
     }
     previous = token;
@@ -119,7 +121,8 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
   const projected = new Map<HtmlScope, string>();
   for (const scope of scopes.reverse()) {
     const text = scope.map((part) => typeof part === 'string' ? part : projected.get(part) ?? '').join('\n');
-    projected.set(scope, scope === root ? text : outerClosingTags(text));
+    // List items and quotes are block content, which implicitly ends an outer paragraph.
+    projected.set(scope, scope === root ? text : '<div></div>' + outerClosingTags(text));
   }
   const prefix = (projected.get(root) ?? '') + '\n';
   const parser = CitationHtmlParser.getFragmentParser<DefaultTreeAdapterMap>(null, { sourceCodeLocationInfo: true });

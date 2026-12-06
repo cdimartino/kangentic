@@ -269,6 +269,9 @@ describe('parseCodexTranscript', () => {
     ['an unclosed select in a block quote', '<details>Reviewed.</details>\n\n> <select>'],
     ['an unclosed template in a list item', '<details>Reviewed.</details>\n\n- <template>'],
     ['a paragraph ended by a self-closing horizontal rule', '<p>Notes\n<hr />'],
+    ['a paragraph followed by a Markdown list', '<p>Notes\n\n- <div>List contents</div>'],
+    ['a paragraph followed by a Markdown quote', '<p>Notes\n\n> <div>Quote contents</div>'],
+    ['an explicit disclosure close after a quoted table', '<details>\n\n> <table><tr><td>Example orphan tag: </details></td></tr></table>\n\n</details>'],
     ['an unfinished quoted tag', '<details>Reviewed.</details>\n\n> <textarea\n>   name="notes"'],
     ['a double-escaped script in a quote', '<details>Reviewed.</details>\n\n> <script><!--<script>'],
     ['an explicitly closed disclosure with a nested quote', '<details>\n\n- <details>\n  <summary>Inner</summary>\n\n  > <em>Annotated.</em>\n\n  </details>\n\n</details>'],
@@ -286,8 +289,10 @@ describe('parseCodexTranscript', () => {
   it.each([
     ['a list item', '- Example: <details>Inner</details>', 'Verdict: Reverify'],
     ['a block quote', '> Example: <details>Inner</details>', 'Needs owner: approve wording?'],
+    ['a table cell in a quote', '> <table><tr><td>Example orphan tag: </details></td></tr></table>', 'Verdict: Reverify'],
+    ['a table cell in a list', '- <table><tr><td>Example orphan tag: </details></td></tr></table>', 'Verdict: Reverify'],
     ['a list containing a nested quote', '- <details>\n  <summary>Inner</summary>\n\n  > <em>Annotated.</em>\n\n  </details>', 'Verdict: Reverify'],
-  ])('preserves a citation example in a disclosure with a nested disclosure in %s', async (_shape, nested, line) => {
+  ])('preserves a citation example in an open disclosure with %s', async (_shape, nested, line) => {
     const text = `<details>\n\n${nested}\n\n${line}\n${citationFooter}`;
     tmpFile = writeFixture([assistantMessage(text)]);
     const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
