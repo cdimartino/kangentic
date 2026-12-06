@@ -2,17 +2,14 @@ import { applyTemplateEscape } from '../../shared/template-escape';
 import type { AutomationField } from '../../shared/automation-manifest';
 import type { AutomationConfig } from '../../shared/types';
 import { interpolateTemplate } from '../agent/shared/template-utils';
-import { scriptReplyPrefix, SCRIPT_INLINE_BYTES } from '../shared/script-reply';
+import { fitInlineReply } from '../shared/script-reply';
 
 /**
  * Substitute every template variable in an automation's config, applying each
  * FIELD's own escape.
  *
- * The runner does this once, before handing the config to the adapter, which is
- * the whole reason an adapter never sees a `{{variable}}`. Two things fall out
- * of putting it here rather than in each adapter: escaping cannot be forgotten
- * by a new type, and a field that should not be escaped has to say so in the
- * manifest, where a test can read it.
+ * The runner normally does this before calling the adapter. Run script calls
+ * the same interpolation at launch, when it knows the command's size limit.
  *
  * Only fields the manifest marks `templateVariables` are touched. A `method`
  * select or a `headers` block is left exactly as written.
@@ -21,6 +18,7 @@ export function interpolateAutomationConfig(
   config: AutomationConfig,
   fields: readonly AutomationField[],
   variables: Record<string, string>,
+  fitsScript?: (script: string) => boolean,
 ): AutomationConfig {
   const next: AutomationConfig = { ...config };
 
@@ -38,16 +36,9 @@ export function interpolateAutomationConfig(
       escaped[name] = applyTemplateEscape(value, field.escape);
     }
 
-    if (field.escape === 'shell' && escaped.agentReply) {
-      const replyUses = raw.split('{{agentReply}}').length - 1;
-      if (replyUses > 0) {
-        const otherBytes = Buffer.byteLength(interpolateTemplate(raw, { ...escaped, agentReply: '' }));
-        const bytesPerReply = Math.max(0, Math.floor((SCRIPT_INLINE_BYTES - otherBytes) / replyUses));
-        escaped.agentReply = scriptReplyPrefix(escaped.agentReply, bytesPerReply);
-      }
-    }
-
-    (next as Record<string, unknown>)[field.key] = interpolateTemplate(raw, escaped);
+    (next as Record<string, unknown>)[field.key] = fitsScript && field.escape === 'shell' && escaped.agentReply && raw.includes('{{agentReply}}')
+      ? fitInlineReply(escaped.agentReply, (agentReply) => interpolateTemplate(raw, { ...escaped, agentReply }), fitsScript)
+      : interpolateTemplate(raw, escaped);
   }
 
   return next;

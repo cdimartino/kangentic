@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
-import { interpolateAutomationConfig } from '../../src/main/automations/interpolate-config';
+import { buildConditionPrompt } from '../../src/main/automations/condition-check/condition-prompt';
 import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
 import { readFinalReply } from '../../src/main/agent/message-trail-read';
 import { matchFinalLine } from '../../src/shared/agent-final-line-match';
@@ -34,7 +34,7 @@ const SHELL = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
 // A sleep long enough to be killed, short enough not to hang CI.
 const SLEEP = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > nul' : 'sleep 30';
 
-function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<string, string> } = {}): AutomationContext {
+function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<string, string>; shell?: string } = {}): AutomationContext {
   return {
     task: { id: 'task-1', title: 'A task' } as Task,
     column: { name: 'Executing' },
@@ -42,7 +42,7 @@ function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<st
     cwd: os.tmpdir(),
     projectId: 'project-1',
     templateVars: overrides.templateVars ?? { title: 'A task', toColumn: 'Executing' },
-    sessionHost: { getShell: async () => SHELL },
+    sessionHost: { getShell: async () => overrides.shell ?? SHELL },
     signal: overrides.signal ?? new AbortController().signal,
     runId: 'run-1',
     // The adapter reads none of the rest; the cast keeps the fake to what it uses.
@@ -50,46 +50,62 @@ function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<st
 }
 
 describe('run_script', () => {
-  it.runIf(process.platform === 'linux').each([
-    ['environment', 'test -n "$KANGENTIC_AGENT_REPLY" && case "$KANGENTIC_AGENT_REPLY" in *oai-mem-citation*) exit 3;; esac'],
-    ['inline', 'test -n "{{agentReply}}"'],
-  ])('launches with an oversized cached Codex reply in the %s on Linux', async (delivery, script) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'local-codex-script-'));
-    try {
-      const verdict = 'Verdict: Reverify';
-      const answer = `Review summary: ${'€'.repeat(46_000)}\n${verdict}`;
-      const text = [
-        answer, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1|note=[synthetic citation]',
-        '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
-      ].join('\n');
-      const file = path.join(directory, 'rollout.jsonl');
-      fs.writeFileSync(file, JSON.stringify({
-        timestamp: '2026-06-12T10:00:00Z',
-        type: 'response_item',
-        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
-      }) + '\n');
-      const facts = { sessionType: 'codex_agent', agentSessionId: path.basename(directory), cwd: directory };
-      const parseTranscript = vi.fn(async () => ({
-        entries: await parseCodexTranscript(facts.agentSessionId, file), sourcePath: file,
-      }));
-      await readFinalReply({ parseTranscript }, facts);
-      const cached = await readFinalReply({ parseTranscript }, facts);
-      expect(parseTranscript).toHaveBeenCalledTimes(1);
-      expect(matchFinalLine(verdict, cached).met).toBe(true);
-      expect(cached?.text).toBe(answer);
-      expect(Buffer.byteLength(cached?.text ?? '')).toBeGreaterThan(128 * 1024);
+  const oversizedLaunches = [
+    ['Linux environment', 'linux', '/bin/sh', '€', 'test -n "$KANGENTIC_AGENT_REPLY" && case "$KANGENTIC_AGENT_REPLY" in *oai-mem-citation*) exit 3;; esac'],
+    ['Linux inline', 'linux', '/bin/sh', '€', 'case "{{agentReply}}" in "Review summary: €"*oai-mem-citation*) exit 3;; "Review summary: €"*) exit 0;; *) exit 4;; esac'],
+    ['Windows PowerShell inline', 'win32', 'powershell.exe', 'A', 'if ("{{agentReply}}" -notmatch \'^Review summary: A+$\') { exit 3 }; exit 0'],
+  ] as const;
+  for (const [delivery, platform, shell, character, script] of oversizedLaunches) {
+    it.runIf(process.platform === platform)(`launches with an oversized cached Codex reply through ${delivery}`, async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'local-codex-script-'));
+      try {
+        const verdict = 'Verdict: Reverify';
+        const ending = `Decision: The fork is ready to reverify.\n${verdict}`;
+        const answer = `Review summary: ${character.repeat(46_000)}\n${ending}`;
+        const text = [
+          answer, '', '<oai-mem-citation>', '<citation_entries>', 'example.md:1|note=[synthetic citation]',
+          '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+        ].join('\n');
+        const file = path.join(directory, 'rollout.jsonl');
+        fs.writeFileSync(file, JSON.stringify({
+          timestamp: '2026-06-12T10:00:00Z',
+          type: 'response_item',
+          payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+        }) + '\n');
+        const facts = { sessionType: 'codex_agent', agentSessionId: path.basename(directory), cwd: directory };
+        const parseTranscript = vi.fn(async () => ({
+          entries: await parseCodexTranscript(facts.agentSessionId, file), sourcePath: file,
+        }));
+        await readFinalReply({ parseTranscript }, facts);
+        const cached = await readFinalReply({ parseTranscript }, facts);
+        expect(parseTranscript).toHaveBeenCalledTimes(1);
+        expect(matchFinalLine(verdict, cached).met).toBe(true);
+        expect(cached?.text).toBe(answer);
+        expect(Buffer.byteLength(cached?.text ?? '')).toBeGreaterThan(platform === 'win32' ? 32_767 : 128 * 1024);
+        const prompt = buildConditionPrompt({
+          task: { title: 'Review', description: '', labels: [], prUrl: null, prState: null, prMergeReadiness: null },
+          column: 'Review', trigger: 'turn_end', move: null, agentReply: cached?.text ?? null,
+          rows: [{ automationId: 'verify', name: 'Verify', condition: 'The fork is ready to reverify.' }],
+        });
+        expect(prompt).toContain(ending);
+        expect(prompt).not.toContain('synthetic citation');
 
-      const templateVars = { agentReply: cached?.text ?? '' };
-      const config = interpolateAutomationConfig({ script }, runScriptAdapter.manifest.fields, templateVars);
-      if (delivery === 'inline') {
-        expect(Buffer.byteLength(config.script ?? '')).toBeLessThan(128 * 1024);
-        expect(config.script).toMatch(/^test -n "Review summary: €+"$/);
+        const templateVars = { agentReply: cached?.text ?? '' };
+        const result = await runScriptAdapter.execute({ script }, makeContext({ templateVars, shell }));
+        expect(result.detail).toBe('exit 0');
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
       }
-      const result = await runScriptAdapter.execute(config, makeContext({ templateVars }));
-      expect(result.detail).toBe('exit 0');
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
+    });
+  }
+
+  it.runIf(process.platform !== 'win32')('keeps both inline verdict suffixes when the POSIX invocation fits', async () => {
+    const agentReply = `${'€'.repeat(12_000)}\nVerdict: Reverify`;
+    const result = await runScriptAdapter.execute(
+      { script: 'case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit 1;; esac\ncase "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit 2;; esac' },
+      makeContext({ templateVars: { agentReply } }),
+    );
+    expect(result.detail).toBe('exit 0');
   });
 
   it('resolves as soon as a fast script exits, not when its budget expires', async () => {

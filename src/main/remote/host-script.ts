@@ -17,10 +17,11 @@
  * board is POSIX, and a host's fish or nushell would not run it.
  */
 
-import { clipScriptReply, SCRIPT_REPLY_VARIABLE } from '../shared/script-reply';
+import { clipScriptReply, POSIX_SCRIPT_ARGUMENT_BYTES, SCRIPT_REPLY_VARIABLE } from '../shared/script-reply';
 import { agentPathsForProjectPath } from './host-paths';
 import { hostAccessFor } from './host-transfer';
-import type { HostCommandResult } from './protocol/messages';
+import type { HostCommandRequest, HostCommandResult } from './protocol/messages';
+import { MAX_FRAME_JSON_BYTES } from './protocol/frame-codec';
 import { RefusalError } from '../../shared/refusal';
 
 /** The script is `$1`, an argument and never part of this text. */
@@ -33,6 +34,7 @@ const MAX_ENVIRONMENT_BYTES = 128 * 1024;
 
 export interface HostScriptRun {
   script: string;
+  fitScript?: (fits: (script: string) => boolean) => string;
   environment: Record<string, string>;
   timeoutMs: number;
 }
@@ -74,17 +76,20 @@ export function hostScriptRunner(projectPath: string | null | undefined, localFo
   const paths = agentPathsForProjectPath(projectPath);
   const { hostId } = paths;
   if (!hostId) return null;
-  return async ({ script, environment, timeoutMs }) => {
+  return async ({ script, fitScript, environment, timeoutMs }) => {
     const access = hostAccessFor(hostId);
     if (!access) throw new RefusalError('This project\'s host is not available, so the script did not run.');
     const { fits, omitted } = boundedHostEnvironment(environment);
-    const result = await access.runCommand({
+    const request = (candidate: string): HostCommandRequest => ({
       file: 'sh',
-      args: ['-c', WRAPPER, 'kangentic-script', script],
+      args: ['-c', WRAPPER, 'kangentic-script', candidate],
       cwd: paths.toAgent(localFolder),
       env: fits,
       timeoutMs,
     });
+    const fitsScript = (candidate: string): boolean => Buffer.byteLength(candidate) < POSIX_SCRIPT_ARGUMENT_BYTES
+      && Buffer.byteLength(JSON.stringify({ t: 'request', id: 0, method: 'runCommand', params: request(candidate) })) <= MAX_FRAME_JSON_BYTES - 1024;
+    const result = await access.runCommand(request(fitScript && !fitsScript(script) ? fitScript(fitsScript) : script));
     return { ...result, omittedVariables: omitted };
   };
 }

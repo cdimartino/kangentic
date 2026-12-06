@@ -1,6 +1,7 @@
 import { isCmdShell, isPowerShellShell } from '../../../shared/paths';
 import { resolveShellArgs, type ShellInvocation } from './pty-spawn';
 import { parseWslShellSpec } from '../process-tag/task-process-tag';
+import { POSIX_SCRIPT_ARGUMENT_BYTES } from '../../shared/script-reply';
 
 /**
  * Resolve a shell spec plus a script into the argv that RUNS the script and
@@ -68,4 +69,17 @@ export function resolveScriptInvocation(shell: string, script: string): ScriptIn
 
   // Every POSIX shell in the picker (bash, zsh, fish, nu) takes `-c`.
   return { exe: shell, args: ['-c', script] };
+}
+
+export function scriptInvocationFits({ exe, args, windowsVerbatimArguments }: ScriptInvocation): boolean {
+  if (process.platform !== 'win32') return args.every((arg) => Buffer.byteLength(arg) < POSIX_SCRIPT_ARGUMENT_BYTES);
+
+  const commandLength = [exe, ...args].reduce((length, arg) => {
+    if (windowsVerbatimArguments || (arg && !/[ \t"]/.test(arg))) return length + 1 + arg.length;
+    // libuv surrounds the argument with quotes and escapes quotes and adjacent backslashes.
+    const escaped = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1');
+    return length + 3 + escaped.length;
+  }, 0);
+  // The leading separator counted above accounts for the terminating NUL.
+  return commandLength <= (windowsVerbatimArguments ? 8191 : 32767);
 }

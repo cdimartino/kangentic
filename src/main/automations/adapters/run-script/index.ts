@@ -2,7 +2,8 @@ import { AUTOMATION_MANIFEST, DEFAULT_SCRIPT_TIMEOUT_MINUTES } from '../../../..
 import type { AutomationConfig } from '../../../../shared/types';
 import { describeAutomation } from '../../../../shared/automation-describe';
 import { englishI18n } from '../../../../shared/i18n/english';
-import { resolveScriptInvocation } from '../../../pty/spawn/script-invocation';
+import { resolveScriptInvocation, scriptInvocationFits } from '../../../pty/spawn/script-invocation';
+import { interpolateAutomationConfig } from '../../interpolate-config';
 import { resolveShellLaunch } from '../../../pty/spawn/shell-launch';
 import { childProcessEnv } from '../../../shared/child-env';
 import { clipScriptReply, LOCAL_SCRIPT_REPLY_BYTES } from '../../../shared/script-reply';
@@ -10,7 +11,7 @@ import { childHasExited, killChildTreeByPid } from '../../../shared/child-tree-s
 import { spawnOffMain } from '../../../utility-process/off-main-spawn';
 import type { AutomationAdapter, AutomationContext, AutomationOutcome } from '../../shared/automation-adapter';
 import { AutomationPermanentError, AutomationTimeoutError } from '../../shared/automation-errors';
-import type { HostScriptRunner } from '../../../remote/host-script';
+import type { HostScriptRun, HostScriptRunner } from '../../../remote/host-script';
 
 /**
  * Run script. Three things changed from the action it replaces, and all three
@@ -38,6 +39,7 @@ import type { HostScriptRunner } from '../../../remote/host-script';
 export const runScriptAdapter: AutomationAdapter = {
   id: 'run_script',
   manifest: AUTOMATION_MANIFEST.run_script,
+  interpolateAtLaunch: true,
 
   // Delegated so the row sentence has ONE definition: the renderer draws it
   // on every row in the Column Manager and cannot import this file.
@@ -47,15 +49,22 @@ export const runScriptAdapter: AutomationAdapter = {
   },
 
   async execute(config, context) {
-    const script = (config.script ?? '').trim();
+    const render = (fits?: (script: string) => boolean): string => (
+      interpolateAutomationConfig(config, AUTOMATION_MANIFEST.run_script.fields, context.templateVars, fits).script ?? ''
+    ).trim();
+    const script = render();
     if (!script) return { detail: 'No script to run.' };
 
     const timeoutMs = resolveTimeoutMs(config);
     // A remote project's folder is on its host, and `context.cwd` is an empty stand-in.
-    if (context.runOnHost) return runOnHost(context.runOnHost, script, context, timeoutMs);
+    if (context.runOnHost) {
+      return runOnHost(context.runOnHost, { script, fitScript: render, environment: scriptEnvironment(context), timeoutMs }, context);
+    }
     // The SAME shell the user's terminals run, in its non-interactive form, so
     // a script behaves the way it does when they test it by hand.
-    const { exe, args, windowsVerbatimArguments } = resolveScriptInvocation(await context.sessionHost.getShell(), script);
+    const shell = await context.sessionHost.getShell();
+    const fits = (candidate: string): boolean => scriptInvocationFits(resolveScriptInvocation(shell, candidate.trim()));
+    const { exe, args, windowsVerbatimArguments } = resolveScriptInvocation(shell, fits(script) ? script : render(fits));
 
     const exitCode = await runToCompletion({ exe, args, windowsVerbatimArguments, context, timeoutMs });
     if (exitCode !== 0) {
@@ -72,13 +81,14 @@ export const runScriptAdapter: AutomationAdapter = {
  * budget is a real bound, which the host enforces on the process group. A superseded move stops waiting, and the
  * script goes on to that bound there, because nothing can reach a command already running on a host.
  */
-async function runOnHost(run: HostScriptRunner, script: string, context: AutomationContext, timeoutMs: number): Promise<AutomationOutcome> {
+async function runOnHost(run: HostScriptRunner, request: HostScriptRun, context: AutomationContext): Promise<AutomationOutcome> {
+  const { timeoutMs } = request;
   const superseded = new Promise<never>((_resolve, reject) => {
     const onAbort = (): void => reject(supersededError(context.signal));
     if (context.signal.aborted) onAbort();
     else context.signal.addEventListener('abort', onAbort, { once: true });
   });
-  const result = await Promise.race([run({ script, environment: scriptEnvironment(context), timeoutMs }), superseded]);
+  const result = await Promise.race([run(request), superseded]);
   if (result.error) throw new Error(result.error);
   if (result.timedOut) throw new AutomationTimeoutError(`Script did not finish within ${Math.round(timeoutMs / 60_000)} min and was stopped.`);
   if (result.code !== 0) throw new AutomationPermanentError(`Script exited with code ${String(result.code)}.`);

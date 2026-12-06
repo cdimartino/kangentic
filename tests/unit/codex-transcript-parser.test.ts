@@ -326,14 +326,21 @@ describe('parseCodexTranscript', () => {
     expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, text));
   });
 
-  it('strips duplicate footers in adjacent Codex records', async () => {
+  it.each([0, 37_000])('strips duplicate footers after a %i-character prefix in adjacent Codex records', async (size) => {
     const verdict = 'Verdict: Reverify';
-    const answer = `${verdict}\n${citationFooter}`;
+    const body = ['A'.repeat(size), verdict].filter(Boolean).join('\n');
+    const answer = `${body}\n${citationFooter}`;
     tmpFile = writeFixture([assistantMessage(answer), assistantMessage(citationFooter)]);
-    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const file = tmpFile;
+    const entries = await parseCodexTranscript(SESSION_ID, file);
     const reply = finalAgentReply(entries);
-    expect(reply).toMatchObject({ text: verdict, uuid: entries[1].uuid });
+    expect(reply).toMatchObject({ text: body, uuid: entries[1].uuid });
     expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, `${answer}\n\n${citationFooter}`));
+    const facts = { sessionType: 'codex_agent', agentSessionId: file, cwd: path.dirname(file) };
+    const adapter = { parseTranscript: vi.fn(async () => ({ entries, sourcePath: file })) };
+    expect(await readFinalReply(adapter, facts)).toEqual(reply);
+    expect(await readFinalReply(adapter, facts)).toEqual(reply);
+    expect(adapter.parseTranscript).toHaveBeenCalledTimes(1);
   });
 
   it('preserves a literal footer in an earlier record when the last record is footer-only', async () => {
