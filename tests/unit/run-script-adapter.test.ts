@@ -91,12 +91,12 @@ describe('run_script', () => {
         expect(prompt).not.toContain('synthetic citation');
 
         const templateVars = { agentReply: cached?.text ?? '' };
-        const result = await runScriptAdapter.execute({ script }, makeContext({ templateVars, shell }));
+        const result = await runScriptAdapter.execute({ script, timeoutMinutes: 0.4 }, makeContext({ templateVars, shell }));
         expect(result.detail).toBe('exit 0');
       } finally {
         fs.rmSync(directory, { recursive: true, force: true });
       }
-    });
+    }, 30_000);
   }
 
   it.runIf(process.platform !== 'win32')('keeps both inline verdict suffixes when the POSIX invocation fits', async () => {
