@@ -7,6 +7,7 @@ import {
   type SessionUsage,
   type StreamOutputParser,
 } from '../../../../shared/types';
+import { ProgramOscScanner, programOscFields } from '../../shared/program-osc';
 
 /**
  * Goose's program status escape (#452): from 1.56 its CLI writes an OSC 7501
@@ -37,15 +38,6 @@ import {
  * Every other sequence writes nothing.
  */
 
-/** The sequence's opening; a chunk can end anywhere inside one. */
-const OSC_PROGRAM_STATUS_PREFIX = '\x1b]7501;';
-
-/**
- * Longest unterminated sequence kept across chunks. Goose caps `msg` at 2048
- * bytes before base64 (about 2732 characters), plus the fields before it.
- */
-const MAX_CARRY = 4096;
-
 /**
  * The kind Goose's `kind` field names, as Kangentic's wait kind. A Map, not an
  * object literal: the field is text from the terminal, and `kind=constructor`
@@ -59,53 +51,17 @@ const WAIT_KIND_BY_GOOSE_KIND = new Map<string, PermissionWaitKind>([
 /** States that end a wait without Goose saying it went back to work. */
 const SETTLED_STATES = new Set(['idle', 'done', 'error', 'clear']);
 
-/** The `key=value` fields of one sequence's body (`state=blocked:kind=question:...`). */
-function fieldsOf(body: string): Map<string, string> {
-  const fields = new Map<string, string>();
-  for (const field of body.split(':')) {
-    const separator = field.indexOf('=');
-    if (separator > 0) fields.set(field.slice(0, separator), field.slice(separator + 1));
-  }
-  return fields;
-}
-
 export class GooseProgramStatusParser implements StreamOutputParser {
-  /** An unterminated sequence carried into the next chunk, or ''. */
-  private carry = '';
-  /** Whether the last status Goose reported was `blocked`. */
+  private readonly scanner = new ProgramOscScanner(['7501']);
+  /** Whether the last status Goose reported was blocked. */
   private waiting = false;
 
   parseTelemetry(data: string): { usage?: Partial<SessionUsage>; events?: SessionEvent[] } | null {
-    // Cheap path: with nothing carried, a chunk with no ESC holds no sequence or part of one.
-    if (!this.carry && !data.includes('\x1b')) return null;
-    let text = this.carry + data;
-    this.carry = '';
     const events: SessionEvent[] = [];
     const now = Date.now();
-
-    let start = text.indexOf(OSC_PROGRAM_STATUS_PREFIX);
-    while (start >= 0) {
-      const bodyStart = start + OSC_PROGRAM_STATUS_PREFIX.length;
-      const stringTerminator = text.indexOf('\x1b\\', bodyStart);
-      const bell = text.indexOf('\x07', bodyStart);
-      const end = stringTerminator < 0 ? bell : (bell < 0 ? stringTerminator : Math.min(stringTerminator, bell));
-      if (end < 0) {
-        const pending = text.slice(start);
-        this.carry = pending.length > MAX_CARRY ? '' : pending;
-        break;
-      }
-      const event = this.eventFor(fieldsOf(text.slice(bodyStart, end)), now);
+    for (const { body } of this.scanner.push(data)) {
+      const event = this.eventFor(programOscFields(body), now);
       if (event) events.push(event);
-      text = text.slice(end + (end === stringTerminator ? 2 : 1));
-      start = text.indexOf(OSC_PROGRAM_STATUS_PREFIX);
-    }
-
-    // A chunk can end partway through the prefix itself (`ESC ]75`): keep that tail too.
-    if (!this.carry) {
-      const tailStart = text.lastIndexOf('\x1b');
-      if (tailStart >= 0 && OSC_PROGRAM_STATUS_PREFIX.startsWith(text.slice(tailStart))) {
-        this.carry = text.slice(tailStart);
-      }
     }
     return events.length > 0 ? { events } : null;
   }

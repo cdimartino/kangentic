@@ -20,6 +20,7 @@ import { resolveProjectDefaultBaseBranch } from '../helpers/default-base-branch'
 import { trackFeatureUsed } from '../../analytics/usage';
 import { agentRegistry } from '../../agent/agent-registry';
 import { AgentCliNotFoundError } from '../../agent/shared/agent-cli-not-found';
+import { confirmResumeTarget } from '../../agent/shared/confirm-resume-target';
 import { resolveShimLaunch } from '../../agent/shared/shim-launch';
 import { isSameCliPlace, resolveCliTarget, shellForTarget, toStoredCliTarget } from '../../agent/shared/cli-target';
 import { resolveBrowserAutomationConfig } from '../../browser/browser-automation-config';
@@ -468,6 +469,7 @@ export async function startCommandTerminal(
       // A terminal moved to another account is told so as it starts, with no turn (task #1248).
       ...(restore?.sessionStartContext ? { sessionStartContext: restore.sessionStartContext } : {}),
     };
+    if (commandOptions.resume && adapter.runtime?.confirmResumeTarget) await confirmResumeTarget(adapter, commandOptions);
     const command = adapter.buildCommand(commandOptions);
 
     let extraEnv: Record<string, string> | null;

@@ -4,7 +4,7 @@
 
 * [Deployment](deployment.md) - How a release ships and installs update: auto-update per platform, Linux package-manager updates, the release.yml sequence (draft, build matrix, asset check, publish, npm, demo, posters), signing secrets, the merged macOS update feed, rollback and cache clearing.
 * [Scheduled checks](scheduled-checks.md) - The workflows that run on a schedule to catch what breaks with no commit (a dead signing credential, an agent CLI release that changes what Kangentic reads, a published release that lost a file, a domain near its end date), what reads each one, what to do when one is red, and what is deliberately not checked.
-* [Release smoke checklist](release-checklist.md) - The manual smoke test run against a packaged build with a real authenticated OpenCode CLI (create, plan, finish, resume, conversation continuity), the macOS launch overlay check, and what to do when a step fails.
+* [Release smoke checklist](release-checklist.md) - Manual smoke tests against a packaged build with real authenticated OpenCode and Hermes Agent CLIs, the macOS launch overlay check, and what to do when a step fails.
 
 ## User-facing notices
 

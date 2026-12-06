@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Release smoke checklist
-description: The manual smoke test run against a packaged build with a real authenticated OpenCode CLI (create, plan, finish, resume, conversation continuity), the macOS launch overlay check, and what to do when a step fails.
-tags: [release, smoke-test, opencode, manual]
+description: Manual smoke tests against a packaged build with real authenticated OpenCode and Hermes Agent CLIs, the macOS launch overlay check, and what to do when a step fails.
+tags: [release, smoke-test, opencode, hermes, manual]
 sources:
   - resource: .claude/skills/release/SKILL.md
   - resource: .github/workflows/release.yml
@@ -39,6 +39,21 @@ Steps:
    - The same session ID is reused (no new ID emitted)
    - The TUI reattaches with the prior conversation visible in scrollback
 7. **Verify conversation continuity.** Send a second prompt that depends purely on the prior assistant turn (e.g. "Repeat the summary you just gave back to me verbatim" or "What did you just tell me?"). Confirm OpenCode answers using the prior context, proving the resume is real and not a fresh session.
+
+## Hermes Agent
+
+Install and authenticate Hermes, then choose Hermes Agent as the scratch project's default agent.
+Use Hermes's classic CLI and record the Hermes version along with the packaged build.
+
+1. Start a worktree task with an opening prompt to reply with a distinctive marker. Verify the
+   prompt arrives once, the expected working state appears, and the task captures the full
+   Hermes session ID.
+2. Add a text-match move on the exact marker. Complete one turn and check the card advances once.
+   Interrupt another turn while it is working and check the card stays put.
+3. Suspend and resume, then ask for the marker from the earlier turn. Check the same conversation
+   ID and the intended working directory. Start a second task and verify it captures a different ID.
+4. Start a Command Terminal, exit it, and resume it from Earlier conversations. Verify its history
+   stays separate from both task sessions.
 
 ## Launch overlay on macOS
 
