@@ -1,5 +1,5 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { Parser, type DefaultTreeAdapterMap, type ParserErrorHandler, type Token } from 'parse5';
+import { Parser, defaultTreeAdapter, type DefaultTreeAdapterMap, type Token } from 'parse5';
 import { normalizeForMatch, shownFinalLine, TEXT_MATCH_NO_REPLY_REASON, textMatchMatches, type FinalLineMatch } from './final-line-match';
 
 // Reply parsing stays outside the renderer's static graph, unlike pattern editing.
@@ -42,101 +42,90 @@ type MarkdownNode = {
   value?: string;
 };
 
+const HTML_VOID_TAGS = new Set([
+  'area', 'base', 'basefont', 'bgsound', 'br', 'col', 'embed', 'frame', 'hr',
+  'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
+
 class CitationHtmlParser extends Parser<DefaultTreeAdapterMap> {
   override onStartTag(token: Token.TagToken): void {
-    // A JSX tag can self-close before HTML would enter a raw-text or select state.
-    if (!token.selfClosing) super.onStartTag(token);
+    // JSX can self-close a non-void tag before it changes the HTML parser state.
+    if (!token.selfClosing || HTML_VOID_TAGS.has(token.tagName)) super.onStartTag(token);
   }
 }
 
-function citationHtmlParser(onParseError?: ParserErrorHandler) {
-  return CitationHtmlParser.getFragmentParser<DefaultTreeAdapterMap>(null, { sourceCodeLocationInfo: true, onParseError });
-}
-
-function boundContainerHtml(text: string): string {
-  let openComment = false;
-  const parser = citationHtmlParser((error) => { if (error.code === 'eof-in-comment') openComment = true; });
-  const onEof = parser.onEof.bind(parser);
-  const closingTags: string[] = [];
-  let captured = false;
-  let end = text.length;
-  parser.onEof = (token) => {
-    // Template EOF processing can call onEof again after popping the template.
-    if (!captured) {
-      captured = true;
-      const stack = parser.openElements;
-      for (let index = stack.stackTop; index >= 0; index = stack.slotBelow(index)) {
-        const node = stack.items[index];
-        if (!('tagName' in node)) continue;
-        const startTag = node.sourceCodeLocation?.startTag;
-        if (!startTag) continue;
-        if (node.tagName === 'plaintext') end = startTag.startOffset;
-        else closingTags.push(`</${node.tagName}>`);
-      }
+function outerClosingTags(text: string): string {
+  const openTags = new Map<string, number>();
+  const parser = CitationHtmlParser.getFragmentParser<DefaultTreeAdapterMap>(null, {
+    treeAdapter: {
+      ...defaultTreeAdapter,
+      onItemPush({ tagName }) {
+        openTags.set(tagName, (openTags.get(tagName) ?? 0) + 1);
+      },
+      onItemPop({ tagName }) {
+        const count = openTags.get(tagName) ?? 0;
+        if (count <= 1) openTags.delete(tagName);
+        else openTags.set(tagName, count - 1);
+      },
+    },
+  });
+  const closers: string[] = [];
+  const onEndTag = parser.onEndTag.bind(parser);
+  let previous: Token.TagToken | undefined;
+  parser.onEndTag = (token) => {
+    if (token !== previous && !openTags.has(token.tagName) && !openTags.has('select') && !openTags.has('template')) {
+      closers.push(`</${token.tagName}>`);
     }
-    onEof(token);
+    previous = token;
+    onEndTag(token);
   };
   parser.tokenizer.write(text, true);
-  return text.slice(0, end) + (openComment ? '\n-->' : '') + closingTags.join('');
+  return closers.join('');
 }
 
+type HtmlScope = Array<string | HtmlScope>;
+
 function startsInsideLiteralBlock(reply: string, offset: number): boolean {
-  const htmlBeforeFooter: Array<{ fragments: string[]; container: MarkdownNode | null }> = [];
-  const pending: Array<{ node: MarkdownNode; container: MarkdownNode | null }> = fromMarkdown(reply).children
-    .map((node) => ({ node, container: null })).reverse();
+  const root: HtmlScope = [];
+  const scopes = [root];
+  const pending: Array<{ node: MarkdownNode; scope: HtmlScope }> = fromMarkdown(reply).children
+    .map((node) => ({ node, scope: root })).reverse();
   for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
-    const { node, container } = entry;
+    const { node, scope } = entry;
     const { type, position, children } = node;
     const start = position?.start.offset;
     const end = position?.end.offset;
     if (start === undefined || end === undefined || start >= offset) continue;
-    if (type === 'code' && !container && offset < end) return true;
+    if (type === 'code' && scope === root && offset < end) return true;
     if (type === 'html') {
-      const text = container && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
-      const previous = htmlBeforeFooter.at(-1);
-      if (previous?.container === container) previous.fragments.push(text);
-      else htmlBeforeFooter.push({ fragments: [text], container });
+      const text = scope !== root && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
+      scope.push(text);
     }
     if (children) {
-      const childContainer = type === 'listItem' || type === 'blockquote' ? node : container;
+      let childScope = scope;
+      if (type === 'listItem' || type === 'blockquote') {
+        childScope = [];
+        scope.push(childScope);
+        scopes.push(childScope);
+      }
       for (let index = children.length - 1; index >= 0; index -= 1) {
-        pending.push({ node: children[index], container: childContainer });
+        pending.push({ node: children[index], scope: childScope });
       }
     }
   }
-  if (!htmlBeforeFooter.some(({ container }) => !container)) return false;
+  if (!root.some((part) => typeof part === 'string')) return false;
 
-  // Unclosed HTML in a container ends at its Markdown boundary.
-  const sections = htmlBeforeFooter.map(({ fragments, container }) => {
-    const text = fragments.join('\n');
-    return { text: container ? boundContainerHtml(text) : text, container };
-  });
-  const prefix = sections.map(({ text }) => text + '\n').join('');
-  const containerOffsets = new Uint8Array(prefix.length);
-  let start = 0;
-  for (const { text, container } of sections) {
-    if (container) containerOffsets.fill(1, start, start + text.length);
-    start += text.length + 1;
+  // Only explicit, locally unmatched closes can affect HTML outside a Markdown container.
+  const projected = new Map<HtmlScope, string>();
+  for (const scope of scopes.reverse()) {
+    const text = scope.map((part) => typeof part === 'string' ? part : projected.get(part) ?? '').join('\n');
+    projected.set(scope, scope === root ? text : outerClosingTags(text));
   }
-
-  const parser = citationHtmlParser();
+  const prefix = (projected.get(root) ?? '') + '\n';
+  const parser = CitationHtmlParser.getFragmentParser<DefaultTreeAdapterMap>(null, { sourceCodeLocationInfo: true });
   parser.tokenizer.write(prefix + CITATION_OPEN + CITATION_CLOSE, true);
-  const fragment = parser.getFragment();
-
-  // Keep nested pairs so an inner closing tag cannot close the outer disclosure.
-  const nodes = [...fragment.childNodes];
-  for (let node = nodes.pop(); node !== undefined; node = nodes.pop()) {
-    if (!('tagName' in node)) continue;
-    if (node.tagName === CITATION_TAG && node.sourceCodeLocation?.startOffset === prefix.length) {
-      for (let parent = node.parentNode; parent && 'tagName' in parent; parent = parent.parentNode) {
-        const opening = parent.sourceCodeLocation?.startTag?.startOffset;
-        if (opening !== undefined && containerOffsets[opening] === 0) return true;
-      }
-      return false;
-    }
-    for (const child of node.childNodes) nodes.push(child);
-  }
-  return true;
+  return !parser.getFragment().childNodes.some((node) => 'tagName' in node && node.tagName === CITATION_TAG
+    && node.sourceCodeLocation?.startOffset === prefix.length);
 }
 
 export function hasMemoryCitationTail(reply: string): boolean {

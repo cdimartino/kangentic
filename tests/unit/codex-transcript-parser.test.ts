@@ -268,6 +268,10 @@ describe('parseCodexTranscript', () => {
     ['an unclosed raw-text element in a list item', '<details>Reviewed.</details>\n\n- <textarea>'],
     ['an unclosed select in a block quote', '<details>Reviewed.</details>\n\n> <select>'],
     ['an unclosed template in a list item', '<details>Reviewed.</details>\n\n- <template>'],
+    ['a paragraph ended by a self-closing horizontal rule', '<p>Notes\n<hr />'],
+    ['an unfinished quoted tag', '<details>Reviewed.</details>\n\n> <textarea\n>   name="notes"'],
+    ['a double-escaped script in a quote', '<details>Reviewed.</details>\n\n> <script><!--<script>'],
+    ['an explicitly closed disclosure with a nested quote', '<details>\n\n- <details>\n  <summary>Inner</summary>\n\n  > <em>Annotated.</em>\n\n  </details>\n\n</details>'],
   ])('forwards the real verdict without the footer after %s', async (_shape, prefix, separator = '\n\n') => {
     const verdict = 'Verdict: Reverify';
     const body = `${prefix}${separator}${verdict}`;
@@ -282,6 +286,7 @@ describe('parseCodexTranscript', () => {
   it.each([
     ['a list item', '- Example: <details>Inner</details>', 'Verdict: Reverify'],
     ['a block quote', '> Example: <details>Inner</details>', 'Needs owner: approve wording?'],
+    ['a list containing a nested quote', '- <details>\n  <summary>Inner</summary>\n\n  > <em>Annotated.</em>\n\n  </details>', 'Verdict: Reverify'],
   ])('preserves a citation example in a disclosure with a nested disclosure in %s', async (_shape, nested, line) => {
     const text = `<details>\n\n${nested}\n\n${line}\n${citationFooter}`;
     tmpFile = writeFixture([assistantMessage(text)]);
@@ -289,6 +294,16 @@ describe('parseCodexTranscript', () => {
     expect(reply?.text).toBe(text);
     expect(matchFinalLine(line, text).met).toBe(false);
     expect(matchFinalLine(line, reply)).toEqual(matchFinalLine(line, text));
+  });
+
+  it('preserves a literal footer inside an open form with a list-scoped form opener', async () => {
+    const verdict = 'Verdict: Reverify';
+    const text = `<form>\n\n- <form>\n\n${verdict}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(text)]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(text);
+    expect(matchFinalLine(verdict, text).met).toBe(false);
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, text));
   });
 
   it('strips duplicate footers in adjacent Codex records', async () => {
