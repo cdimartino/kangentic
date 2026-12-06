@@ -165,7 +165,7 @@ export function normalizeMemoryCitationReply(reply: string): string | null {
     while (nodeIndex >= 0 && (nodes[nodeIndex].position?.start.offset ?? Infinity) > offset) nodeIndex -= 1;
     const node = nodes[nodeIndex];
     const nodeEnd = node?.position?.end;
-    if (node?.type === 'code' && nodeEnd && offset < nodeEnd.offset) break;
+    if (node?.type === 'code' && offset < (nodeEnd?.offset ?? 0)) break;
     // A list or quote can pick up the opener as a lazy continuation. Require the closing line too.
     if ((node?.type === 'list' || node?.type === 'blockquote') && nodeEnd && nodeEnd.line > end) break;
     footerOffset = offset;
