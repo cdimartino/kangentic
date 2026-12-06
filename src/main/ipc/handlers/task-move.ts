@@ -62,6 +62,7 @@ import { reportAutoCommandOutcome } from '../helpers/auto-command-outcome';
 import { supersedeMessageDeliveries, supersedeTurnEndWork } from '../../automations/turn-end/turn-end-passes';
 import { refreshStoppedMark } from '../../automations/stopped-mark';
 import { clearHeldMessages } from '../../held-messages/held-messages';
+import { holdMessageForStart, messageRidesStart } from '../helpers/move-message-for-start';
 import {
   deliverAgentMessageAndWait,
   deliverAgentMessageInBackground,
@@ -386,6 +387,11 @@ export async function handleTaskMove(
   // the reply the last column ended on, so a return to the main conversation
   // does not repeat that reply in its recap (`return-recap.ts`).
   //
+  // `messageForStart` is that message itself. When the move starts or resumes
+  // an agent, Phase 3 holds it just before `spawnAgent`, which claims it into
+  // the agent's opening message, and calls `onHeld`. The caller then sends no
+  // delivery after the move (`move-message-for-start.ts`).
+  //
   // `ownerRequested` says whether the owner asked for an `'agent'` move. It is
   // true for a Command Terminal's move and for one from a client outside
   // Kangentic (#1150). For a task session's move it is the read of whether the
@@ -403,6 +409,7 @@ export async function handleTaskMove(
     moverSessionId?: string;
     expectedFromSwimlaneId?: string;
     carriesMessage?: boolean;
+    messageForStart?: { text: string; onHeld: () => void };
     ownerRequested?: Promise<boolean>;
   },
 ): Promise<void> {
@@ -1992,6 +1999,13 @@ export async function handleTaskMove(
           const sessionRepoPhase3 = new SessionRepository(dbPhase3);
           const engine = createTransitionEngine(context, automationsPhase3, automationRunsPhase3, tasksPhase3, sessionRepoPhase3, attachmentsPhase3, resolvedProjectId, resolvedProjectPath);
           if (toLane) {
+            // The move's message, held now so this start claims it into its
+            // opening message. Past every check above: the task is in this
+            // column with no live agent, so the hold hands it to nobody else.
+            const messageForStart = options?.messageForStart;
+            if (messageForStart && messageRidesStart({ suppressAutoCommand, liftsIdlePause })) {
+              holdMessageForStart(context, { projectId: resolvedProjectId, taskId: task.id, message: messageForStart.text, onHeld: messageForStart.onHeld });
+            }
             await spawnAgent({
               context, engine, tasks: tasksPhase3, sessionRepo: sessionRepoPhase3, task: current, fromSwimlaneId, toLane, skipPromptTemplate, signal,
               projectId: resolvedProjectId, projectPath: resolvedProjectPath, continuationPrompt, suppressAutoCommand,

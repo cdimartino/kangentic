@@ -13,6 +13,8 @@ sources:
   - resource: src/main/ipc/handlers/session-resume.ts
   - resource: src/main/agent/mcp-http/steering-tools.ts
   - resource: src/main/automations/turn-end/deliver-message.ts
+  - resource: src/main/ipc/helpers/move-message-for-start.ts
+    title: a move's message held for the agent the move starts
   - resource: src/main/automations/turn-end/hold-move-message.ts
     title: a moved task's message held, and the hold recorded on its run
   - resource: src/main/automations/turn-end/move-message-outcome.ts
@@ -50,8 +52,18 @@ call it.
   ([Session tools](../../integrations/mcp-server/session-tools.md#kangentic_send_session_message)).
   The tool checks whether the target is writable in the same synchronous stretch as the send
   coordinator's own check, so the two cannot disagree.
+- **A Move to column message, or `kangentic_move_task`'s `message`, on a move that starts or
+  resumes an agent** (`messageForStart`, `src/main/ipc/helpers/move-message-for-start.ts`). Phase 3
+  of `handleTaskMove` holds it inside the task lock, after its checks and just before
+  `spawnAgent`, which claims it into the new agent's opening message after the column's own. It
+  used to wait for that agent's first turn to end, and a column that ends its turn with a Move to
+  column row moved the task on first: a Code Review's Must fix list never reached Executing, which
+  sent the task straight back to review. Held no earlier, because the source agent is still live
+  during Phase 1 and a hold hands its text to a live agent at once. The run reads "Moved to
+  Executing; its message goes in the opening message of the agent starting there." A refused
+  hold falls back to the delivery below, which records the refusal.
 - **A Move to column message** (`deliverMessageAfterMove`), or `kangentic_move_task`'s `message`,
-  for a column where no agent runs, whose agent exits before its turn ends, whose turn has not
+  on a move that keeps the live agent, for a column where no agent runs, whose agent exits before its turn ends, whose turn has not
   ended within the hour the delivery waits, or whose session ended under a delivery that failed.
   It used to be logged and dropped. The check is liveness, not `task.session_id`, which a paused
   agent's id can outlive. A move made meanwhile holds nothing: the message was for the column the

@@ -10,9 +10,10 @@ import { RefusalError } from '../../../shared/refusal';
  * A Move to column row's move (`AutomationContext.moveTask`), shared by the
  * turn-end runner and Run again so a re-run moves the task exactly as a turn
  * end does. Resolves once the move is committed and the destination's own
- * enter rows have run; the row's message then reaches the agent there in the
- * background, once its turn ends, so the run row does not wait an hour on a
- * long first turn.
+ * enter rows have run. When the move starts or resumes the agent there, the
+ * row's message rides that agent's opening message (`messageForStart`).
+ * Otherwise it reaches the agent there in the background, once its turn ends,
+ * so the run row does not wait an hour on a long first turn.
  *
  * Both callers run the row outside the task lock, because `handleTaskMove`
  * takes it and `withTaskLock` is not reentrant. So the task is read again here,
@@ -36,7 +37,7 @@ export async function moveTaskFromRow(
      */
     fromTurnEndGroup: boolean;
   },
-): Promise<{ columnName: string }> {
+): Promise<{ columnName: string; messageInOpening: boolean }> {
   const { projectId, projectPath, task, fromColumn, move } = input;
   const repos = getProjectRepos(context, projectId);
   if (repos.tasks.getById(task.id)?.swimlane_id !== fromColumn.id) {
@@ -46,6 +47,7 @@ export async function moveTaskFromRow(
   const target = resolveMoveTarget(repos.swimlanes.list(), fromColumn.id, move.column, routeOf(task));
   if (!target.ok) throw new RefusalError(target.reason);
   const message = move.message?.trim() ?? '';
+  let messageInOpening = false;
 
   await handleTaskMove(
     context,
@@ -57,7 +59,7 @@ export async function moveTaskFromRow(
       moveReason: move.reason,
       fromTurnEndGroup: input.fromTurnEndGroup,
       expectedFromSwimlaneId: fromColumn.id,
-      ...(message ? { carriesMessage: true } : {}),
+      ...(message ? { carriesMessage: true, messageForStart: { text: message, onHeld: () => { messageInOpening = true; } } } : {}),
     },
   );
 
@@ -66,8 +68,11 @@ export async function moveTaskFromRow(
     throw new RefusalError(`The move to ${target.column.name} did not complete.`);
   }
 
-  if (message) {
+  // A move that starts the agent there holds the message for that start, which
+  // puts it in the agent's opening message. Any other waits out the turn of the
+  // agent already there.
+  if (message && !messageInOpening) {
     void deliverMessageAfterMove(context, projectId, task.id, target.column.name, message, move.runId);
   }
-  return { columnName: target.column.name };
+  return { columnName: target.column.name, messageInOpening };
 }

@@ -131,7 +131,7 @@ describe('moveTaskFromRow', () => {
         // which column to expect the task in once it holds the lock.
         { moveReason: 'On to Testing', fromTurnEndGroup, expectedFromSwimlaneId: REVIEW.id },
       );
-      expect(result).toEqual({ columnName: 'Testing' });
+      expect(result).toEqual({ columnName: 'Testing', messageInOpening: false });
     });
 
     it('resolves Next column from the row\'s column and expects the task there', async () => {
@@ -179,7 +179,7 @@ describe('moveTaskFromRow', () => {
         PROJECT_PATH,
         expect.objectContaining({ expectedFromSwimlaneId: REVIEW.id }),
       );
-      expect(result).toEqual({ columnName: 'Done' });
+      expect(result).toEqual({ columnName: 'Done', messageInOpening: false });
     });
 
     it('hands the row\'s message to the delivery as bound for Done, which records it as not held', async () => {
@@ -230,6 +230,35 @@ describe('moveTaskFromRow', () => {
         .toBeGreaterThan(hoisted.handleTaskMove.mock.invocationCallOrder[0]);
     });
 
+    it('is handed to the move, which can give it to the agent it starts', async () => {
+      await run({ move: moveInput({ message: '  Run the tests.\n' }) });
+
+      expect(hoisted.handleTaskMove).toHaveBeenCalledWith(
+        context,
+        expect.anything(),
+        'automation',
+        PROJECT_ID,
+        PROJECT_PATH,
+        expect.objectContaining({ carriesMessage: true, messageForStart: expect.objectContaining({ text: 'Run the tests.' }) }),
+      );
+    });
+
+    it('is not delivered after the move when the move held it for the agent it started', async () => {
+      // The loop this guards: the delivery after the move waits for the started
+      // agent's first turn, and a Move to column row there moves the task on
+      // before the message lands.
+      hoisted.handleTaskMove.mockImplementation(async (_context: unknown, input: { targetSwimlaneId: string }, ...rest: unknown[]) => {
+        hoisted.storedColumnId = input.targetSwimlaneId;
+        const options = rest[3] as { messageForStart?: { onHeld: () => void } };
+        options.messageForStart?.onHeld();
+      });
+
+      const result = await run({ move: moveInput({ message: 'Run the tests.' }) });
+
+      expect(hoisted.deliverMessageAfterMove).not.toHaveBeenCalled();
+      expect(result).toEqual({ columnName: 'Testing', messageInOpening: true });
+    });
+
     it.each([
       ['empty', ''],
       ['blank', '   \n\t '],
@@ -239,7 +268,7 @@ describe('moveTaskFromRow', () => {
 
       expect(hoisted.handleTaskMove).toHaveBeenCalledTimes(1);
       expect(hoisted.deliverMessageAfterMove).not.toHaveBeenCalled();
-      expect(result).toEqual({ columnName: 'Testing' });
+      expect(result).toEqual({ columnName: 'Testing', messageInOpening: false });
     });
   });
 });
