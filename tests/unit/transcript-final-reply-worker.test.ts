@@ -20,6 +20,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type { AgentAdapter } from '../../src/main/agent/agent-adapter';
+import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
+import { getCachedTranscript, MAX_SPAN_CHARS, resetForTests } from '../../src/main/agent/transcript-cache';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { agentRegistry } from '../../src/main/agent/agent-registry';
 import type { TranscriptAnchor } from '../../src/main/agent/shared/transcript-anchor';
 import type { WorkerContext } from '../../src/main/retrieval/worker/methods';
@@ -81,6 +84,7 @@ describe('transcript.finalReply', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    resetForTests();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -107,6 +111,46 @@ describe('transcript.finalReply', () => {
     await finalReply({ agentSessionId: 'agent-session-before-clear', byteOffset: ANCHOR_OFFSET });
 
     expect(requestedStarts).toEqual([0]);
+  });
+
+  it.each([false, true])('routes a Codex reply across the display cap (display read first: %s)', async (displayFirst) => {
+    const verdict = 'Verdict: Reverify';
+    const answer = `${'A'.repeat(MAX_SPAN_CHARS - 200)}\n${verdict}`;
+    const text = [
+      answer, '', '<oai-mem-citation>', '<citation_entries>',
+      `example.md:1-3|note=[${'synthetic note '.repeat(60)}]`,
+      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    const file = path.join(tmpDir, 'codex-rollout.jsonl');
+    fs.writeFileSync(file, JSON.stringify({
+      timestamp: '2026-06-12T10:00:00Z',
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+    }) + '\n');
+    const facts = { ...FACTS, sessionType: 'codex_agent' };
+    const parseTranscript = vi.fn(async () => ({
+      entries: await parseCodexTranscript(facts.agentSessionId, file),
+      sourcePath: file,
+    }));
+    vi.mocked(agentRegistry.getBySessionType).mockReturnValue({ parseTranscript } as unknown as AgentAdapter);
+    const readReply = () => transcriptHandlers['transcript.finalReply']({ facts, remoteTargets: [] }, context);
+    const readDisplay = () => getCachedTranscript(facts.sessionType, facts.agentSessionId, parseTranscript);
+    if (displayFirst) await readDisplay();
+
+    const fresh = await readReply();
+    const display = await readDisplay();
+    const cached = await readReply();
+
+    expect(matchFinalLine(verdict, text).met).toBe(true);
+    for (const reply of [fresh, cached]) {
+      expect(reply?.text).toBe(answer);
+      expect(matchFinalLine(verdict, reply).met).toBe(true);
+    }
+    expect(parseTranscript).toHaveBeenCalledTimes(1);
+    expect(display.entries[0]).toMatchObject({
+      kind: 'assistant',
+      blocks: [{ type: 'text', text: `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]` }],
+    });
   });
 
   it('answers null, reading nothing, for a session type no adapter handles', async () => {

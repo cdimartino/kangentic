@@ -160,6 +160,7 @@ export async function readFinalReply(
       facts.sessionType,
       facts.agentSessionId,
       () => parseTranscript.call(adapter, facts.agentSessionId, facts.cwd, place, facts.transcriptPath ?? null),
+      'final-reply',
     );
     return replyOf(cached.entries);
   }
