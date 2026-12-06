@@ -258,12 +258,15 @@ describe('parseCodexTranscript', () => {
     ['a paragraph with an inline disclosure close', '<details>\n<summary>Review context</summary>\n\nThe head changed.</details>'],
     ['a list item with an inline disclosure close', '<details>\n\n- Review complete.</details>'],
     ['an inline JSX example', 'Use the <StatusBadge /> component.'],
-    ['a standalone JSX tag on the preceding line', '<StatusBadge />'],
+    ['a capitalized JSX name that is also an HTML tag', 'Use the <Button /> component.'],
+    ['a standalone JSX tag on the preceding line', '<StatusBadge />', '\n'],
+    ['a standalone intrinsic JSX tag on the preceding line', '<div />', '\n'],
     ['a JSX tag with a quoted angle bracket', 'Use the <StatusBadge label="A > B" /> component.'],
     ['a list HTML block that closes an outer disclosure', '<details>\n\n- <div>\n  </details>'],
-  ])('forwards the real verdict without the footer after %s', async (_shape, prefix) => {
+    ['an unclosed comment in a block quote', '<details>Reviewed.</details>\n\n> <!-- draft comment'],
+    ['an unclosed raw-text element in a list item', '<details>Reviewed.</details>\n\n- <textarea>'],
+  ])('forwards the real verdict without the footer after %s', async (_shape, prefix, separator = '\n\n') => {
     const verdict = 'Verdict: Reverify';
-    const separator = prefix === '<StatusBadge />' ? '\n' : '\n\n';
     const body = `${prefix}${separator}${verdict}`;
     const terminal = `${body}\n${citationFooter}`;
     tmpFile = writeFixture([assistantMessage(terminal, 'final_answer')]);
