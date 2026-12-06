@@ -13,7 +13,7 @@ import {
   readHermesTranscriptPage,
   readHermesUsage,
 } from '../../src/main/agent/adapters/hermes/transcript-parser';
-import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 
 const rootId = `local-${'a'.repeat(64)}`;
 const tipId = '20261205_223345_a0b1c2';
