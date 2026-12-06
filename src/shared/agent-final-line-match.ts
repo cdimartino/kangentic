@@ -1,5 +1,5 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { html, parseFragment } from 'parse5';
+import { parseFragment } from 'parse5';
 import { normalizeForMatch, shownFinalLine, TEXT_MATCH_NO_REPLY_REASON, textMatchMatches, type FinalLineMatch } from './final-line-match';
 
 // Reply parsing stays outside the renderer's static graph, unlike pattern editing.
@@ -42,35 +42,66 @@ type MarkdownNode = {
   value?: string;
 };
 
+const HTML_RAW_TEXT_TAGS = new Set([
+  'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'style', 'textarea', 'title', 'xmp',
+]);
+
+function boundContainerHtml(text: string): string {
+  let openComment = false;
+  const fragment = parseFragment(text, {
+    sourceCodeLocationInfo: true,
+    onParseError(error) {
+      if (error.code === 'eof-in-comment') openComment = true;
+    },
+  });
+  const nodes = [...fragment.childNodes];
+  for (let node = nodes.pop(); node !== undefined; node = nodes.pop()) {
+    if (!('tagName' in node)) continue;
+    const location = node.sourceCodeLocation;
+    if (HTML_RAW_TEXT_TAGS.has(node.tagName) && location?.startTag && !location.endTag) {
+      return text.slice(0, location.startTag.startOffset);
+    }
+    for (const child of node.childNodes) nodes.push(child);
+  }
+  return openComment ? text + '\n-->' : text;
+}
+
 function startsInsideLiteralBlock(reply: string, offset: number): boolean {
-  const htmlBeforeFooter: Array<{ text: string; inContainer: boolean }> = [];
-  const pending: Array<{ node: MarkdownNode; inContainer: boolean }> = fromMarkdown(reply).children
-    .map((node) => ({ node, inContainer: false })).reverse();
+  const htmlBeforeFooter: Array<{ fragments: string[]; container: MarkdownNode | null }> = [];
+  const pending: Array<{ node: MarkdownNode; container: MarkdownNode | null }> = fromMarkdown(reply).children
+    .map((node) => ({ node, container: null })).reverse();
   for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
-    const { node, inContainer } = entry;
+    const { node, container } = entry;
     const { type, position, children } = node;
     const start = position?.start.offset;
     const end = position?.end.offset;
     if (start === undefined || end === undefined || start >= offset) continue;
-    if (type === 'code' && !inContainer && offset < end) return true;
+    if (type === 'code' && !container && offset < end) return true;
     if (type === 'html') {
-      const text = inContainer && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
-      htmlBeforeFooter.push({ text, inContainer });
+      const text = container && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
+      const previous = htmlBeforeFooter.at(-1);
+      if (previous?.container === container) previous.fragments.push(text);
+      else htmlBeforeFooter.push({ fragments: [text], container });
     }
     if (children) {
-      const childInContainer = inContainer || type === 'list' || type === 'blockquote';
+      const childContainer = type === 'listItem' || type === 'blockquote' ? node : container;
       for (let index = children.length - 1; index >= 0; index -= 1) {
-        pending.push({ node: children[index], inContainer: childInContainer });
+        pending.push({ node: children[index], container: childContainer });
       }
     }
   }
-  if (!htmlBeforeFooter.some(({ inContainer }) => !inContainer)) return false;
+  if (!htmlBeforeFooter.some(({ container }) => !container)) return false;
 
-  const prefix = htmlBeforeFooter.map(({ text }) => text + '\n').join('');
+  // A container's unclosed comment or raw-text element ends at its Markdown boundary.
+  const sections = htmlBeforeFooter.map(({ fragments, container }) => {
+    const text = fragments.join('\n');
+    return { text: container ? boundContainerHtml(text) : text, container };
+  });
+  const prefix = sections.map(({ text }) => text + '\n').join('');
   const containerOffsets = new Uint8Array(prefix.length);
   let start = 0;
-  for (const { text, inContainer } of htmlBeforeFooter) {
-    if (inContainer) containerOffsets.fill(1, start, start + text.length);
+  for (const { text, container } of sections) {
+    if (container) containerOffsets.fill(1, start, start + text.length);
     start += text.length + 1;
   }
 
@@ -81,9 +112,7 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
     sourceCodeLocationInfo: true,
     onParseError(error) {
       if (error.code !== 'non-void-html-element-start-tag-with-trailing-solidus') return;
-      const tag = /^<([^\s/>]+)/.exec(input.slice(error.startOffset, error.endOffset))?.[1];
-      if (!tag || html.getTagID(tag.toLowerCase()) !== html.TAG_ID.UNKNOWN) return;
-      // JSX components are self-closing. Mask the tag without moving the source offsets.
+      // JSX also self-closes tags with names shared by HTML elements.
       masked.push(input.slice(copied, error.startOffset), ' '.repeat(error.endOffset - error.startOffset));
       copied = error.endOffset;
     },
