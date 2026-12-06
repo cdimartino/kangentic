@@ -102,7 +102,10 @@ export function finalAgentReplyEntries(entries: ReadonlyArray<TranscriptEntry>):
   return entries.slice(firstIndex, lastIndex + 1);
 }
 
-export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentReply | null {
+export function finalAgentReply(
+  entries: ReadonlyArray<TranscriptEntry>,
+  clampUncleanedEntry: (entry: TranscriptEntry) => TranscriptEntry = (entry) => entry,
+): AgentReply | null {
   const replyEntries = finalAgentReplyEntries(entries);
   const last = replyEntries.at(-1);
   if (!last) return null;
@@ -111,7 +114,7 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
     .filter((entry) => entry.kind === 'assistant')
     .map((entry) => {
       const text = textOf(entry);
-      return { text, source: (entry.replyLeadingWhitespace ?? '') + text, phase: entry.replyPhase };
+      return { entry, text, source: (entry.replyLeadingWhitespace ?? '') + text, phase: entry.replyPhase };
     })
     .filter((part) => part.text.trim().length > 0);
   // Earlier records can contain their own Markdown and commentary verdicts.
@@ -119,6 +122,7 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
   // A recorded phase, including 'unphased', marks a complete assistant record.
   const answerStart = Math.max(0, parts.findLastIndex((part) => part.phase !== undefined));
   const answer = parts.slice(answerStart).map((part) => part.source).join('\n\n');
+  const forwardedText = (part: typeof parts[number]): string => textOf(clampUncleanedEntry(part.entry));
   let cleanedAnswer = normalizeMemoryCitationReply(answer);
   let text: string;
   if (cleanedAnswer !== null) {
@@ -132,13 +136,14 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
     }
     const stableParts = parts.slice(0, cleanedStart)
       .filter((part, index) => part.phase === 'partial_answer' || (index > lastCommentary && part.phase !== 'commentary'));
-    text = [...stableParts.map((part) => part.source), cleanedAnswer].filter(Boolean).join('\n\n');
+    const earlier = stableParts.map((part) => (part.entry.replyLeadingWhitespace ?? '') + forwardedText(part));
+    text = [...earlier, cleanedAnswer].filter(Boolean).join('\n\n');
   } else if (hasMemoryCitationTail(answer)) {
     // Keep the source indentation so replay cannot turn an example into a footer.
-    const earlier = parts.slice(0, answerStart).map((part) => part.text).join('\n\n').trimStart();
+    const earlier = parts.slice(0, answerStart).map(forwardedText).join('\n\n').trimStart();
     text = [earlier, answer].filter(Boolean).join('\n\n').trimEnd();
   } else {
-    text = parts.map((part) => part.text).join('\n\n').trim();
+    text = parts.map(forwardedText).join('\n\n').trim();
   }
   if (!text) return null;
   // A retained citation-shaped example was already checked at its record boundary.

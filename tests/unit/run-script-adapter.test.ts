@@ -108,6 +108,15 @@ describe('run_script', () => {
     expect(result.detail).toBe('exit 0');
   });
 
+  it.runIf(process.platform === 'darwin')('keeps all three inline verdict suffixes above the Linux argument limit on macOS', async () => {
+    const agentReply = `${'€'.repeat(15_000)}\nVerdict: Reverify`;
+    const script = [1, 2, 3].map((code) => (
+      `case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit ${code};; esac`
+    )).join('\n');
+    const result = await runScriptAdapter.execute({ script }, makeContext({ templateVars: { agentReply } }));
+    expect(result.detail).toBe('exit 0');
+  });
+
   it('resolves as soon as a fast script exits, not when its budget expires', async () => {
     const startedAt = Date.now();
     // A 1-minute budget. Under the PTY implementation this returned after 60

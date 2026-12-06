@@ -174,10 +174,12 @@ describe('a script on a remote project', () => {
     }
   });
 
+  const earlierCitationExample = '<oai-mem-citation>\n<citation_entries>\nexample.md:1|note=[synthetic citation]\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
   it.each([
     [21_000, '</oai-mem-citation>'],
     [37_000, '</oai-mem-citation>'],
-    [37_000, '```text\n<oai-mem-citation>\n<citation_entries>\nexample.md:1|note=[synthetic citation]\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>'],
+    [37_000, '```text\n' + earlierCitationExample],
+    [37_000, earlierCitationExample],
   ])('keeps the final record after a %i-character partial answer ending in %j on SSH', async (repeat, ending) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cached-remote-adjacent-replies-'));
     try {
@@ -201,13 +203,17 @@ describe('a script on a remote project', () => {
       const fresh = await readFinalReply({ parseTranscript }, facts);
       const cached = await readFinalReply({ parseTranscript }, facts);
       expect(parseTranscript).toHaveBeenCalledTimes(1);
-      const run = vi.fn(async (_request: HostCommandRequest) => ({ code: 0, stdout: '', stderr: '', timedOut: false }));
+      const run = vi.fn(async (request: HostCommandRequest) => (
+        process.platform === 'win32'
+          ? { code: 0, stdout: '', stderr: '', timedOut: false }
+          : runHostCommand(request, { shellPath: '/bin/sh', cwd: directory, baseEnv: { PATH: '/usr/bin:/bin', HOME: directory } })
+      ));
       setHostAccessLookup(() => access(run));
       for (const reply of [fresh, cached]) {
         expect(matchFinalLine(verdict, reply).met).toBe(true);
         expect(reply?.text.endsWith(finalAnswer)).toBe(true);
         await runScriptAdapter.execute(
-          { script: 'exit 0' },
+          { script: 'case "$KANGENTIC_AGENT_REPLY" in *"Verdict: Reverify") exit 0;; *) exit 4;; esac' },
           contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, { agentReply: reply?.text ?? '' }),
         );
         expect(run.mock.lastCall?.[0].env?.KANGENTIC_AGENT_REPLY).toBe(reply?.text);

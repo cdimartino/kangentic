@@ -18,6 +18,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as markdown from 'mdast-util-from-markdown';
 import type Database from 'better-sqlite3';
 import type { AgentAdapter } from '../../src/main/agent/agent-adapter';
 import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
@@ -27,6 +28,8 @@ import { agentRegistry } from '../../src/main/agent/agent-registry';
 import type { TranscriptAnchor } from '../../src/main/agent/shared/transcript-anchor';
 import type { WorkerContext } from '../../src/main/retrieval/worker/methods';
 import { transcriptHandlers } from '../../src/main/retrieval/worker/transcript-methods';
+
+vi.mock('mdast-util-from-markdown', { spy: true });
 
 const STUB_SESSION_TYPE = 'stub_final_reply_agent';
 const AGENT_SESSION_ID = 'agent-session-1';
@@ -83,6 +86,7 @@ describe('transcript.finalReply', () => {
   });
 
   afterEach(() => {
+    vi.mocked(markdown.fromMarkdown).mockReset();
     vi.restoreAllMocks();
     resetForTests();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -151,6 +155,41 @@ describe('transcript.finalReply', () => {
       kind: 'assistant',
       blocks: [{ type: 'text', text: `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]` }],
     });
+  });
+
+  it.each([
+    ['heading and list', '## Summary\n\n- Synthetic detail\n\n'.repeat(12_750)],
+    ['open fence', '## Summary\n\n- Synthetic detail\n\n'.repeat(32_000) + '```text\n'],
+  ])('skips unused earlier %s Markdown on cold display and reply reads', async (_label, partial) => {
+    const parseMarkdown = vi.mocked(markdown.fromMarkdown).mockImplementation(() => {
+      throw new Error('A footer-free final answer does not need a Markdown parse');
+    });
+    const earlier = partial + [
+      '<oai-mem-citation>', '<citation_entries>', 'example.md:1-3|note=[synthetic note]',
+      '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
+    ].join('\n');
+    const verdict = 'Verdict: Reverify';
+    const file = path.join(tmpDir, 'codex-rollout.jsonl');
+    const record = (phase: string, text: string) => JSON.stringify({
+      timestamp: '2026-06-12T10:00:00Z',
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', phase, content: [{ type: 'output_text', text }] },
+    });
+    fs.writeFileSync(file, [record('partial_answer', earlier), record('final_answer', verdict), ''].join('\n'));
+    const facts = { ...FACTS, sessionType: 'codex_agent' };
+    const parseTranscript = vi.fn(async () => ({
+      entries: await parseCodexTranscript(facts.agentSessionId, file),
+      sourcePath: file,
+    }));
+    vi.mocked(agentRegistry.getBySessionType).mockReturnValue({ parseTranscript } as unknown as AgentAdapter);
+
+    const display = await getCachedTranscript(facts.sessionType, facts.agentSessionId, parseTranscript);
+    expect(display.entries.at(-1)).toMatchObject({ blocks: [{ type: 'text', text: verdict }] });
+    resetForTests();
+    const reply = await transcriptHandlers['transcript.finalReply']({ facts, remoteTargets: [] }, context);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+    expect(parseTranscript).toHaveBeenCalledTimes(2);
+    expect(parseMarkdown).not.toHaveBeenCalled();
   });
 
   it('answers null, reading nothing, for a session type no adapter handles', async () => {

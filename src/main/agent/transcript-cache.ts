@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import type { TranscriptEntry } from '../../shared/types';
-import { hasMemoryCitationTail, normalizeMemoryCitationReply } from '../../shared/agent-final-line-match';
+import { hasMemoryCitationTail } from '../../shared/agent-final-line-match';
 import { touchBounded } from './shared/bounded-lru';
 import { timeSyncWork } from '../diagnostics/event-loop-lag';
 import { parseWindowBytes } from './shared/transcript-truncation';
@@ -47,13 +47,6 @@ const CACHE_BYTE_BUDGET = 192 * 1024 * 1024;
 export function clampSpan(text: string): string {
   if (text.length <= MAX_SPAN_CHARS) return text;
   return `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]`;
-}
-
-function hasOversizedCitationSpan(entry: TranscriptEntry, isLast: boolean): boolean {
-  return entry.kind === 'assistant' && entry.blocks.some((block) => (
-    block.type === 'text' && block.text.length > MAX_SPAN_CHARS && hasMemoryCitationTail(block.text)
-    && (isLast || normalizeMemoryCitationReply((entry.replyLeadingWhitespace ?? '') + block.text) !== null)
-  ));
 }
 
 /**
@@ -183,9 +176,18 @@ export async function getCachedTranscript(
 
   const parsed = await parse();
   const truncatedEntries = timeSyncWork('transcript:truncate', () => truncateEntries(parsed.entries));
-  // Keep raw citation candidates only in the final reply so the display cap cannot cut their footer.
-  const replyEntries = finalAgentReplyEntries(parsed.entries).map((entry, index, entries) => (
-    hasOversizedCitationSpan(entry, index === entries.length - 1) ? entry : clampEntry(entry)
+  const replyRecords = finalAgentReplyEntries(parsed.entries);
+  const last = replyRecords.at(-1);
+  const terminalText = last?.kind === 'assistant'
+    ? last.blocks.findLast((block): block is { type: 'text'; text: string } => block.type === 'text' && !!block.text.trim())?.text
+    : undefined;
+  // Only a terminal footer can make earlier raw citation candidates relevant.
+  // Save them cheaply for final-reply assembly, so a display read never classifies Markdown.
+  const mayCleanFooter = terminalText !== undefined && hasMemoryCitationTail(terminalText);
+  const replyEntries = replyRecords.map((entry) => (
+    mayCleanFooter && entry.kind === 'assistant' && entry.blocks.some((block) => (
+      block.type === 'text' && block.text.length > MAX_SPAN_CHARS && hasMemoryCitationTail(block.text)
+    )) ? entry : clampEntry(entry)
   ));
 
   let totalPosition = parsed.totalPosition;
@@ -214,7 +216,7 @@ export async function getCachedAgentReply(
   parse: () => Promise<ParsedTranscriptResult>,
 ): Promise<AgentReply | null> {
   const { entries } = await getCachedTranscript(sessionType, agentSessionId, parse, 'final-reply');
-  return timeSyncWork('transcript:final-reply', () => finalAgentReply(entries));
+  return timeSyncWork('transcript:final-reply', () => finalAgentReply(entries, clampEntry));
 }
 
 /**
