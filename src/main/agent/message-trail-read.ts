@@ -5,7 +5,7 @@ import { findArtifactLinks } from '../../shared/artifact-platforms';
 import { timeSyncWork } from '../diagnostics/event-loop-lag';
 import { placeFromStored, type CliPlace } from './shared/cli-target';
 import { assistantMessagePreviews } from './shared/message-preview';
-import { getCachedTranscript } from './transcript-cache';
+import { getCachedAgentReply, getCachedTranscript } from './transcript-cache';
 import { finalAgentReply, turnUserMessages, type AgentReply, type TurnUserMessages } from './shared/agent-reply';
 import { canReadTurnUserMessages } from './shared/transcript-reader-capability';
 import type { TranscriptAnchor } from './shared/transcript-anchor';
@@ -159,13 +159,11 @@ export async function readFinalReply(
   }
   const parseTranscript = adapter.parseTranscript;
   if (parseTranscript) {
-    const cached = await getCachedTranscript(
+    return getCachedAgentReply(
       facts.sessionType,
       facts.agentSessionId,
       () => parseTranscript.call(adapter, facts.agentSessionId, facts.cwd, place, facts.transcriptPath ?? null),
-      'final-reply',
     );
-    return replyOf(cached.entries);
   }
   return null;
 }
