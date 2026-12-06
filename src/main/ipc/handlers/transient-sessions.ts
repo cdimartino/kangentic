@@ -271,6 +271,15 @@ export async function startCommandTerminal(
   input: StartCommandTerminalInput,
   restore?: CommandTerminalRestoreStart,
 ): Promise<SpawnTransientSessionResult> {
+  if (input.initialPrompt !== undefined && (
+    typeof input.initialPrompt !== 'string'
+    || input.initialPrompt.trim().length === 0
+    || input.initialPrompt.length > 16_000
+    || input.unattended === true
+    || input.resumeAgentSessionId !== undefined
+  )) {
+    throw new CommandTerminalStartError('spawn-failed', 'This Command Terminal opening request is invalid.');
+  }
   const project = context.projectRepo.getById(input.projectId);
   if (!project) throw new CommandTerminalStartError('unknown-project', 'Cannot spawn transient session: project not found');
 
@@ -385,10 +394,10 @@ export async function startCommandTerminal(
     await adapter.ensureTrust(projectRoot, cliTarget);
     // A `.cmd` head under a PowerShell or Git Bash host launches through
     // cmd.exe; hand the builder the sibling shim the shell can run instead
-    // (shim-launch.ts). No prompt here but a moved terminal's short `Continue.`,
-    // and the head must match what task spawns use, so a Command Terminal never
-    // runs a different process shape.
-    const launch = await resolveShimLaunch({ agentPath: detection.path, shell, prompt: restore?.prompt });
+    // (shim-launch.ts). Fresh terminals may carry a feature's opening request,
+    // and a moved terminal its short `Continue.`; the head must match task
+    // spawns so a Command Terminal never runs a different process shape.
+    const launch = await resolveShimLaunch({ agentPath: detection.path, shell, prompt: restore?.prompt ?? input.initialPrompt });
     // A fresh session screen that prints no id (Cursor's) gets a chat created
     // first, which the launch opens. A resume already has one. The caller-id
     // check is deliberate: the helper would mint an id for such a CLI, and a
@@ -488,7 +497,8 @@ export async function startCommandTerminal(
       command,
       cwd: projectRoot,
       startPath: commandTerminalStartPath(input, restore),
-      // A Command Terminal starts with no prompt, but a moved one caught mid-turn.
+      // Most Command Terminals start without a prompt; the Board Setup Agent's
+      // opening request and a moved terminal's continuation arrive on the command line.
       openingPrompt: launch.prompt ? 'command_line' : 'none',
       sessionIdCreation: freshId?.sessionIdCreation ?? 'not_asked',
       agentCliVersion: detection.version,

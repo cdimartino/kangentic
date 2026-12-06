@@ -92,6 +92,16 @@ msgstr "Fonctionnalités de l'application"
 msgid "Back to the board"
 msgstr "Retour au tableau"
 
+#: src/renderer/components/layout/AppRail.tsx
+msgctxt "app rail item: one word, at most 9 letters or 5 CJK characters"
+msgid "Board"
+msgstr ""
+
+#: src/renderer/components/layout/AppLayout.tsx
+#: src/renderer/components/layout/AppRail.tsx
+msgid "Board Setup Agent"
+msgstr ""
+
 #: src/renderer/components/layout/WelcomeScreen.tsx
 #, fuzzy
 msgid "Check again for git and agent CLIs"
@@ -151,6 +161,10 @@ msgstr "Copier le message"
 #, fuzzy
 msgid "Core"
 msgstr "Essentiel"
+
+#: src/renderer/components/layout/AppLayout.tsx
+msgid "Couldn't start Board Setup Agent"
+msgstr ""
 
 #: src/renderer/components/layout/ToastItem.tsx
 #, fuzzy
@@ -345,6 +359,10 @@ msgstr "Non connecté"
 #, fuzzy
 msgid "Open a project"
 msgstr "Ouvrir un projet"
+
+#: src/renderer/components/layout/AppRail.tsx
+msgid "Open a project to set up its board"
+msgstr ""
 
 #: src/renderer/components/layout/AppRail.tsx
 #, fuzzy

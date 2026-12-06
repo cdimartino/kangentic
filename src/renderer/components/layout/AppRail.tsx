@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Brain, ChartColumn, Command, Folder, Megaphone, Settings, SquareActivity } from 'lucide-react';
+import { Brain, ChartColumn, Columns3, Command, Folder, Megaphone, Settings, SquareActivity } from 'lucide-react';
 import { plural } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { useProjectStore } from '../../stores/project-store';
@@ -25,6 +25,7 @@ interface AppRailProps {
   projectsAvailable: boolean;
   onToggleProjects: () => void;
   onOpenSearch: () => void;
+  onOpenBoardAgent: () => void;
   /** Whether Quick Find's search box is open. */
   searchOpen: boolean;
 }
@@ -117,7 +118,7 @@ function RailRule() {
  * translator needs to know that. Without the limit, drafts came back as
  * "Einstellungen" and "Configurações", which do not fit.
  */
-export function AppRail({ projectsOpen, projectsAvailable, onToggleProjects, onOpenSearch, searchOpen }: AppRailProps) {
+export function AppRail({ projectsOpen, projectsAvailable, onToggleProjects, onOpenSearch, onOpenBoardAgent, searchOpen }: AppRailProps) {
   const { t } = useLingui();
   const currentProject = useProjectStore((state) => state.currentProject);
 
@@ -268,6 +269,15 @@ export function AppRail({ projectsOpen, projectsAvailable, onToggleProjects, onO
         onClick={() => (statsPopOut.isOpen ? statsPopOut.focus() : toggleStats())}
         onMouseEnter={handleStatsHover}
         testId="usage-stats-button"
+      />
+      <RailItem
+        name={<Trans context="app rail item: one word, at most 9 letters or 5 CJK characters">Board</Trans>}
+        icon={<Columns3 size={20} />}
+        ariaLabel={t`Board Setup Agent`}
+        tip={currentProject ? t`Board Setup Agent` : t`Open a project to set up its board`}
+        disabled={!currentProject}
+        onClick={onOpenBoardAgent}
+        testId="board-setup-agent-button"
       />
 
       <div className="flex-1 min-h-0" />

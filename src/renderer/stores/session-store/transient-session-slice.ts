@@ -197,11 +197,12 @@ export interface TransientSessionSlice {
    *  seeds the new PTY's dimensions (e.g. a branch respawn reusing the still-mounted
    *  xterm's current size); omit to spawn at the defaults. */
   spawnTransientSession: (
-    slot: string,
+    slot: string | undefined,
     branch?: string,
     grid?: { cols: number; rows: number },
     resumeAgentSessionId?: string,
-  ) => Promise<{ session: Session; branch: string; checkoutError?: string }>;
+    initialPrompt?: string,
+  ) => Promise<{ session: Session; slot: string; branch: string; checkoutError?: string }>;
   /**
    * Earlier conversations a slot is to resume, keyed by `transientKey()`, each
    * with a nonce so asking twice for the same one still reaches the window. Set
@@ -302,7 +303,7 @@ export function createTransientSessionSlice(preserved: {
 
     transientSessions: preserved?.transientSessions ?? {},
 
-    spawnTransientSession: async (slot, branch?, grid?, resumeAgentSessionId?) => {
+    spawnTransientSession: async (slot, branch?, grid?, resumeAgentSessionId?, initialPrompt?) => {
       const currentProject = useProjectStore.getState().currentProject;
       // Translated: the window's catch toasts this message, and a project that
       // closes during a branch switch's stop (an await before this read) reaches it.
@@ -319,6 +320,7 @@ export function createTransientSessionSlice(preserved: {
         cols: grid?.cols,
         rows: grid?.rows,
         ...(resumeAgentSessionId ? { resumeAgentSessionId } : {}),
+        ...(initialPrompt ? { initialPrompt } : {}),
       });
       // Insert the session synchronously so anything that filters
       // state.sessions for `projectId === current && status === 'running'`
@@ -330,9 +332,9 @@ export function createTransientSessionSlice(preserved: {
       set((state) => ({
         transientSessions: {
           ...state.transientSessions,
-          [transientKey(currentProject.id, slot)]: {
+          [transientKey(currentProject.id, result.slot)]: {
             projectId: currentProject.id,
-            slot,
+            slot: result.slot,
             sessionId: result.session.id,
             branch: result.branch,
           },

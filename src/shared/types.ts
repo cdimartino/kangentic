@@ -9204,6 +9204,8 @@ export interface SpawnTransientSessionInput {
    * checks out.
    */
   resumeAgentSessionId?: string;
+  /** Start a fresh Command Terminal conversation with this opening request. */
+  initialPrompt?: string;
 }
 
 /** Where the Command Terminal panel sits: fractions (0..1) of the area between

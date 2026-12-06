@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Trans } from '@lingui/react/macro';
+import { Trans, useLingui } from '@lingui/react/macro';
 import { TitleBar } from './TitleBar';
 import { AppRail } from './AppRail';
 import { APP_RAIL_WIDTH_CLASS } from './app-chrome';
@@ -40,6 +40,7 @@ import { useConfigStore } from '../../stores/config-store';
 import { useProjectStore } from '../../stores/project-store';
 import { useBoardStore } from '../../stores/board-store';
 import { useSessionStore } from '../../stores/session-store';
+import { useToastStore } from '../../stores/toast-store';
 import { ToastContainer } from './ToastContainer';
 import { DevRestartController } from './DevRestartController';
 import { WindowLayer, isWindowDormant, useWindowStore } from '../../window-manager';
@@ -49,6 +50,9 @@ import { useTerminalResize, COLLAPSED_HEIGHT } from '../../hooks/useTerminalResi
 import { resolveTerminalForceCollapse } from '../../utils/terminal-force-collapse';
 import { derivePanelSessions } from '../../utils/panel-sessions';
 import { useCommandBar } from '../../hooks/useCommandBar';
+import { BOARD_SETUP_AGENT_PROMPT } from '../../../shared/board-setup-agent-prompt';
+import { ipcFailureToastFields } from '../../lib/ipc-error';
+import { reportRendererFailure } from '../../utils/renderer-failure';
 import { useSearchPalette } from '../../hooks/useSearchPalette';
 import { useViewToggle } from '../../hooks/useViewToggle';
 import { useFocusedSessionsSync } from '../../hooks/useFocusedSessionsSync';
@@ -83,6 +87,7 @@ function FocusedSessionsSync({ panelShowsTerminal }: { panelShowsTerminal: boole
 }
 
 export function AppLayout() {
+  const { t } = useLingui();
   const settingsOpen = useConfigStore((s) => s.settingsOpen);
   const statsOpen = useUsageDashboardStore((s) => s.statsOpen);
   const statsPopOut = usePopOut('stats', {});
@@ -239,6 +244,23 @@ export function AppLayout() {
     if (commandBarIsOpen) closeCommandBar();
     else openCommandBar();
   }, [commandBarIsOpen, openCommandBar, closeCommandBar]);
+  const handleOpenBoardAgent = useCallback(() => {
+    const projectId = useProjectStore.getState().currentProject?.id;
+    if (!projectId) return;
+    void useSessionStore.getState()
+      .spawnTransientSession(undefined, undefined, undefined, undefined, BOARD_SETUP_AGENT_PROMPT)
+      .then(() => {
+        if (useProjectStore.getState().currentProject?.id === projectId) openCommandBar();
+      })
+      .catch((error: unknown) => {
+        reportRendererFailure('board_setup', 'start_agent', error);
+        useToastStore.getState().addToast({
+          title: t`Couldn't start Board Setup Agent`,
+          ...ipcFailureToastFields(error, String(error)),
+          variant: 'error',
+        });
+      });
+  }, [openCommandBar, t]);
   // Plain Ctrl+F focuses the board search on the board view (and on Workflows,
   // which shares it); otherwise it falls back to the global search palette
   // (resolved inside useSearchPalette).
@@ -575,6 +597,7 @@ export function AppLayout() {
             projectsAvailable={hydrated && projects.length > 0}
             onToggleProjects={sidebar.toggle}
             onOpenSearch={searchPalette.open}
+            onOpenBoardAgent={handleOpenBoardAgent}
             searchOpen={searchPalette.isOpen}
           />
         </SurfaceBoundary>
