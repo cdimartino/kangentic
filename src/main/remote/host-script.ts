@@ -8,7 +8,8 @@
  * - Output goes nowhere. A reply is one frame, and a chatty script would overflow it and read as a failure of a
  *   script that passed. Nobody reads a script's output here either.
  * - The environment is bounded. A request is one frame too, and Linux refuses a single variable past 128 KiB, so a
- *   long `{{agentReply}}` could fail every script on a turn end. What does not fit is left out and named.
+ *   long `{{agentReply}}` could fail every script on a turn end. Reply text is clipped here.
+ *   Other variables that do not fit are left out and named.
  * - A superseded move cannot stop it. There is no call to reach a running command, so it goes on to its own bound
  *   on the host, and the run is recorded as superseded here.
  *
@@ -16,14 +17,17 @@
  * board is POSIX, and a host's fish or nushell would not run it.
  */
 
+import { StringDecoder } from 'node:string_decoder';
 import { agentPathsForProjectPath } from './host-paths';
 import { hostAccessFor } from './host-transfer';
-import { MAX_HOST_SCRIPT_VARIABLE_BYTES, type HostCommandResult } from './protocol/messages';
+import type { HostCommandResult } from './protocol/messages';
 import { RefusalError } from '../../shared/refusal';
 
 /** The script is `$1`, an argument and never part of this text. */
 const WRAPPER = 'sh -c "$1" kangentic-script </dev/null >/dev/null 2>&1';
 
+/** Maximum combined name and value bytes for one remote script environment entry. */
+const MAX_VARIABLE_BYTES = 32 * 1024;
 /** All of them together, leaving a frame's 256 KiB room for the script and the envelope. */
 const MAX_ENVIRONMENT_BYTES = 128 * 1024;
 
@@ -40,16 +44,31 @@ export interface HostScriptResult extends HostCommandResult {
 
 export type HostScriptRunner = (run: HostScriptRun) => Promise<HostScriptResult>;
 
+const AGENT_REPLY_VARIABLE = 'KANGENTIC_AGENT_REPLY';
+const MAX_AGENT_REPLY_BYTES = MAX_VARIABLE_BYTES - Buffer.byteLength(AGENT_REPLY_VARIABLE);
+
+function clipAgentReply(text: string): string {
+  if (Buffer.byteLength(text) <= MAX_AGENT_REPLY_BYTES) return text;
+
+  const markerBytes = Buffer.byteLength(`\n[truncated ${text.length} chars]`);
+  const leadingBytes = Buffer.from(text.slice(0, MAX_AGENT_REPLY_BYTES + 1)).subarray(0, MAX_AGENT_REPLY_BYTES - markerBytes);
+  const prefix = new StringDecoder('utf8').write(leadingBytes);
+  return `${prefix}\n[truncated ${text.length - prefix.length} chars]`;
+}
+
 /** The variables that fit, smallest first so one long value costs only itself, and the names of the rest. */
 export function boundedHostEnvironment(environment: Record<string, string>): { fits: Record<string, string>; omitted: string[] } {
   const fits: Record<string, string> = {};
   const omitted: string[] = [];
   let total = 0;
   const bySize = Object.entries(environment)
-    .map(([name, value]) => ({ name, value, bytes: Buffer.byteLength(name) + Buffer.byteLength(value) }))
+    .map(([name, text]) => {
+      const value = name === AGENT_REPLY_VARIABLE ? clipAgentReply(text) : text;
+      return { name, value, bytes: Buffer.byteLength(name) + Buffer.byteLength(value) };
+    })
     .sort((left, right) => left.bytes - right.bytes);
   for (const { name, value, bytes } of bySize) {
-    if (bytes > MAX_HOST_SCRIPT_VARIABLE_BYTES || total + bytes > MAX_ENVIRONMENT_BYTES) {
+    if (bytes > MAX_VARIABLE_BYTES || total + bytes > MAX_ENVIRONMENT_BYTES) {
       omitted.push(name);
       continue;
     }
