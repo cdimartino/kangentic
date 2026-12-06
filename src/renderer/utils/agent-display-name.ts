@@ -103,6 +103,12 @@ const AGENT_META: Record<string, AgentMeta> = {
     short: 'Goose',
     installUrl: 'https://github.com/aaif-goose/goose',
   },
+  hermes: {
+    display: 'Hermes Agent',
+    short: 'Hermes',
+    installUrl: 'https://hermes-agent.nousresearch.com/docs/getting-started/quickstart',
+    loginCommand: 'hermes setup',
+  },
 };
 
 /**

@@ -33,6 +33,8 @@ import { locateHistoryTurn, readHistoryPage, readHistoryTimeline } from '../../a
 import { historyReadQueue } from './history-read-queue';
 import { placeFromStored } from '../../agent/shared/cli-target';
 import type {
+  PermissionMode,
+  ResumeTargetConfirmation,
   StoredCliTarget,
   TranscriptLocateRequest,
   TranscriptLocateResponse,
@@ -142,6 +144,14 @@ export interface TranscriptMethods {
   'transcript.turnUserMessages': {
     params: { facts: MessageTrailReadFacts; since: TranscriptAnchor | null; remoteTargets: RemoteTargets };
     result: string[] | null;
+  };
+  'transcript.confirmTurnEnd': {
+    params: { agentName: string; agentSessionId: string; turnStartedAt: number };
+    result: boolean;
+  };
+  'transcript.confirmResumeTarget': {
+    params: { agentName: string; agentSessionId: string; cwd: string; mode: PermissionMode };
+    result: ResumeTargetConfirmation;
   };
   /**
    * The newest turns of a conversation whose file the agent deleted, as plain
@@ -414,6 +424,12 @@ export const transcriptHandlers: TranscriptHandlers = {
       return null;
     }
   },
+
+  'transcript.confirmTurnEnd': ({ agentName, agentSessionId, turnStartedAt }) =>
+    agentRegistry.get(agentName)?.runtime.confirmTurnEnd?.(agentSessionId, turnStartedAt) === true,
+
+  'transcript.confirmResumeTarget': ({ agentName, agentSessionId, cwd, mode }) =>
+    agentRegistry.get(agentName)?.runtime.confirmResumeTarget?.(agentSessionId, cwd, mode) ?? 'unverified',
 
   'transcript.recapTail': async ({ projectId, agentSessionId, maxChars }, context) => {
     const saved = await readSavedConversationOf(context, projectId, agentSessionId);

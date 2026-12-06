@@ -8084,6 +8084,8 @@ export interface SessionStartReport {
   transcriptPath?: string;
 }
 
+export type ResumeTargetConfirmation = 'confirmed' | 'permission-mismatch' | 'unverified';
+
 /**
  * Declares how an agent exposes runtime state to Kangentic.
  * One location per adapter for activity detection + session ID capture,
@@ -8416,8 +8418,13 @@ export interface AdapterRuntimeStrategy {
    */
   readonly streamOutput?: {
     /** Build a fresh parser bound to a single session. */
-    createParser(): StreamOutputParser;
+    createParser(environment?: Readonly<Record<string, string>>): StreamOutputParser;
   };
+
+  /** Recheck a terminal-reported completion against durable agent state in the retrieval worker. */
+  readonly confirmTurnEnd?: (agentSessionId: string, turnStartedAt: number) => boolean;
+  /** Check the stored conversation, launch directory and permissions in the retrieval worker before a resume. */
+  readonly confirmResumeTarget?: (agentSessionId: string, cwd: string, mode: PermissionMode) => ResumeTargetConfirmation;
 
   /**
    * How the agent exposes a NAMED background shell's on-disk output for
@@ -8575,6 +8582,7 @@ export interface StreamOutputParser {
    * non-init lines), so callers can short-circuit without allocating.
    */
   parseTelemetry(data: string): {
+    agentSessionId?: string;
     usage?: SessionUsagePatch;
     events?: SessionEvent[];
   } | null;

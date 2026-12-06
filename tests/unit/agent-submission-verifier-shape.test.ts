@@ -123,6 +123,12 @@ const ADAPTER_CLASSES = [
     verifiesSlashSubmission: true, requiresAgentSessionId: true,
     reason: 'the adapter reads its hooks and its session database (user turns are `messages` rows), built from Goose docs and source without a live Goose, so a verifier needs the flush-on-submit measurement first; this null is "not measured yet", not "nothing to verify against"',
   },
+  {
+    name: 'hermes', importPath: '../../src/main/agent/adapters/hermes/hermes-adapter', className: 'HermesAdapter',
+    commandInjection: 'null', escalates: false,
+    verifiesSlashSubmission: true, requiresAgentSessionId: true,
+    reason: 'flush on submit for the gateway-owned SQLite history has not been measured',
+  },
 ] as const;
 
 function reasonFor(name: string): string {

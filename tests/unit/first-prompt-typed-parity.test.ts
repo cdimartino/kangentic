@@ -52,6 +52,7 @@ const COMMAND_LINE_FIRST_PROMPT: Record<string, string> = {
   droid: `${NEVER_ENTERS_ALTERNATE_SCREEN} (its sign-in is drawn on the main screen)`,
   gemini: `${NEVER_ENTERS_ALTERNATE_SCREEN} (its folder trust is drawn on the main screen)`,
   goose: 'not installed where this was measured; interactive with no prompt, but its first screen is unconfirmed',
+  hermes: 'classic chat may show provider setup or hook consent before it takes typed input; a query seeds the first turn',
   grok: `${BOOT_SCREEN_INSIDE_ALTERNATE_SCREEN} (its data-sharing opt-in)`,
   kimi: NEVER_ENTERS_ALTERNATE_SCREEN,
   opencode: `${BOOT_SCREEN_INSIDE_ALTERNATE_SCREEN} (its update offer)`,
