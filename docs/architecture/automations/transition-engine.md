@@ -112,6 +112,8 @@ On a project on an SSH host the task's folder is on the host, so the script runs
 
 Every variable also arrives as a `KANGENTIC_*` environment variable, which is the lossless path: `"$KANGENTIC_TITLE"` gets the exact value on a POSIX shell or PowerShell, where substituted text is stripped of shell metacharacters (including the curly double quotes, which PowerShell ends a string at). Not on cmd.exe, which expands `%KANGENTIC_TITLE%` and then re-parses the value for metacharacters.
 
+Long replies have size limits in Run script. The local `KANGENTIC_AGENT_REPLY` value is capped at 96 KiB with a truncation marker. SSH applies its own environment limit. Inline `{{agentReply}}` substitutions keep all escaped text that fits the shell invocation and, on SSH, the request. Conditions read the cleaned reply before these script limits apply.
+
 ### `webhook`: Call webhook
 
 | Field | Type | Description |

@@ -21,6 +21,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { EventEmitter } from 'node:events';
+import type { AgentReply } from '../../src/main/agent/shared/agent-reply';
 import type { IpcContext } from '../../src/main/ipc/ipc-context';
 import type { SessionResumedPayload } from '../../src/main/pty/session-manager';
 import type { Session } from '../../src/shared/types';
@@ -230,7 +231,12 @@ describe('requestWorkflowCatchUp: the caller\'s gates', () => {
 });
 
 describe('registerTurnEndAutomations: the runner behind the catch-up seam', () => {
-  const REPLY = { text: 'Created docs/livec.md with "Hello from C" content.', uuid: 'reply-1', ts: Date.parse('2026-10-07T15:57:53.382Z') };
+  const REPLY: AgentReply = {
+    text: 'An example from an earlier record.\n\n</oai-mem-citation>',
+    finalLine: '</oai-mem-citation>',
+    uuid: 'reply-1',
+    ts: Date.parse('2026-10-07T15:57:53.382Z'),
+  };
   const VISIT_STARTED_AT = '2026-10-07T15:57:41.017Z';
 
   let context: IpcContext;
@@ -281,7 +287,7 @@ describe('registerTurnEndAutomations: the runner behind the catch-up seam', () =
     const [, input] = hoisted.runWorkflowStep.mock.calls[0] as [unknown, {
       columnId: string;
       payload: Record<string, unknown>;
-      readAgentReply: () => Promise<string | null>;
+      readAgentReply: () => Promise<AgentReply | null>;
     }];
     expect(input.columnId).toBe('lane-executing');
     // A catch-up begins no turn and has no anchor: the shape of `catchUpAfterResume`.
@@ -295,7 +301,7 @@ describe('registerTurnEndAutomations: the runner behind the catch-up seam', () =
       turnStartedAt: null,
       transcriptAnchor: null,
     });
-    await expect(input.readAgentReply()).resolves.toBe(REPLY.text);
+    await expect(input.readAgentReply()).resolves.toEqual(REPLY);
     // It ran the step alone: a resume ends no turn, so the column's rows stay with real turn ends.
     expect(hoisted.executeTransition).not.toHaveBeenCalled();
   });

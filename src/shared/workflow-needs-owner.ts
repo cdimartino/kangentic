@@ -1,4 +1,5 @@
-import { finalMatchLine, normalizeForMatch } from './final-line-match';
+import { finalMatchLine, type FinalLineReply } from './agent-final-line-match';
+import { normalizeForMatch } from './final-line-match';
 
 /**
  * The line a workflow task's agent ends its reply with when only the owner
@@ -38,7 +39,7 @@ const NEEDS_OWNER_LABEL_PATTERN = /needs[\s*_`~-]*owner[\s*_`~]*(?::|\s-+\s|[.!?
  * after the label, as written. An empty string when the line names no
  * question. Null when the reply does not end on the line.
  */
-export function needsOwnerQuestion(reply: string | null | undefined): string | null {
+export function needsOwnerQuestion(reply: FinalLineReply): string | null {
   const line = finalMatchLine(reply);
   if (line === null) return null;
   const label = NEEDS_OWNER_LABEL_PATTERN.exec(line);

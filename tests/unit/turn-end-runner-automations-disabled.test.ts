@@ -50,7 +50,7 @@ import { englishText } from '../../src/shared/i18n/english';
 
 /** The English the engine stores and an agent reads; the constant is a descriptor. */
 const AUTOMATIONS_DISABLED_REASON = englishText(AUTOMATIONS_DISABLED_REASON_DESCRIPTOR);
-import { matchFinalLine } from '../../src/shared/final-line-match';
+import { matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { openTestDatabase } from './helpers/test-database';
 
 interface ExecuteOptions {

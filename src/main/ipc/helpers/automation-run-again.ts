@@ -123,6 +123,7 @@ export async function runAutomationAgain(
 interface LatestReply {
   sessionId: string;
   text: string | null;
+  finalLine?: string;
 }
 
 /**
@@ -142,9 +143,8 @@ async function runRowAgain(
   // Undefined on enter and exit, which have no final message. Null when no
   // message was read, or when it came from a session a queued move has since
   // replaced, so another session's last line never decides this row.
-  const agentReply = automation.trigger !== 'turn_end'
-    ? undefined
-    : replyRead !== null && replyRead.sessionId === task.session_id ? replyRead.text : null;
+  const currentReply = replyRead?.sessionId === task.session_id ? replyRead : null;
+  const agentReply = automation.trigger === 'turn_end' ? currentReply?.text ?? null : undefined;
 
   const projectPath = context.projectRepo.getById(projectId)?.path ?? null;
   if (!projectPath) return { ok: false, error: 'That project is not open.' };
@@ -193,6 +193,7 @@ async function runRowAgain(
       showNotification: (notification) => showAutomationNotification(context, notification),
       onProgress: createProgressCallback(context.mainWindow, taskId),
       agentReply,
+      agentReplyFinalLine: currentReply?.finalLine,
       moveTask,
     });
 
@@ -233,5 +234,5 @@ async function runRowAgain(
 async function readLatestReply(projectId: string, sessionId: string | null): Promise<LatestReply | null> {
   if (!sessionId) return null;
   const reply = await readSessionFinalReply({ sessionId }, new SessionRepository(getProjectDb(projectId)));
-  return { sessionId, text: reply?.text ?? null };
+  return { sessionId, text: reply?.text ?? null, finalLine: reply?.finalLine };
 }

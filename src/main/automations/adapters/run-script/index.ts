@@ -2,14 +2,16 @@ import { AUTOMATION_MANIFEST, DEFAULT_SCRIPT_TIMEOUT_MINUTES } from '../../../..
 import type { AutomationConfig } from '../../../../shared/types';
 import { describeAutomation } from '../../../../shared/automation-describe';
 import { englishI18n } from '../../../../shared/i18n/english';
-import { resolveScriptInvocation } from '../../../pty/spawn/script-invocation';
-import { resolveShellLaunch } from '../../../pty/spawn/shell-launch';
+import { localScriptArgumentLimit, resolveScriptInvocation, scriptInvocationFits, type ScriptInvocation } from '../../../pty/spawn/script-invocation';
+import { interpolateAutomationConfig } from '../../interpolate-config';
+import { findExecutableSpawnHelper, resolveShellLaunch } from '../../../pty/spawn/shell-launch';
 import { childProcessEnv } from '../../../shared/child-env';
+import { clipScriptReply, LOCAL_SCRIPT_REPLY_BYTES } from '../../../shared/script-reply';
 import { childHasExited, killChildTreeByPid } from '../../../shared/child-tree-stop';
 import { spawnOffMain } from '../../../utility-process/off-main-spawn';
 import type { AutomationAdapter, AutomationContext, AutomationOutcome } from '../../shared/automation-adapter';
 import { AutomationPermanentError, AutomationTimeoutError } from '../../shared/automation-errors';
-import type { HostScriptRunner } from '../../../remote/host-script';
+import type { HostScriptRun, HostScriptRunner } from '../../../remote/host-script';
 
 /**
  * Run script. Three things changed from the action it replaces, and all three
@@ -37,6 +39,7 @@ import type { HostScriptRunner } from '../../../remote/host-script';
 export const runScriptAdapter: AutomationAdapter = {
   id: 'run_script',
   manifest: AUTOMATION_MANIFEST.run_script,
+  interpolateAtLaunch: true,
 
   // Delegated so the row sentence has ONE definition: the renderer draws it
   // on every row in the Column Manager and cannot import this file.
@@ -46,17 +49,37 @@ export const runScriptAdapter: AutomationAdapter = {
   },
 
   async execute(config, context) {
-    const script = (config.script ?? '').trim();
+    const render = (fits?: (script: string) => boolean): string => (
+      interpolateAutomationConfig(config, AUTOMATION_MANIFEST.run_script.fields, context.templateVars, fits).script ?? ''
+    ).trim();
+    const script = render();
     if (!script) return { detail: 'No script to run.' };
 
     const timeoutMs = resolveTimeoutMs(config);
     // A remote project's folder is on its host, and `context.cwd` is an empty stand-in.
-    if (context.runOnHost) return runOnHost(context.runOnHost, script, context, timeoutMs);
+    if (context.runOnHost) {
+      return runOnHost(context.runOnHost, { script, fitScript: render, environment: scriptEnvironment(context), timeoutMs }, context);
+    }
     // The SAME shell the user's terminals run, in its non-interactive form, so
     // a script behaves the way it does when they test it by hand.
-    const { exe, args, windowsVerbatimArguments } = resolveScriptInvocation(await context.sessionHost.getShell(), script);
+    const shell = await context.sessionHost.getShell();
+    const env = childProcessEnv(scriptEnvironment(context, true));
+    // Count the spawn-helper's argv on macOS. The helper execs the shell in place.
+    const helper = process.platform === 'darwin' ? findExecutableSpawnHelper() : null;
+    const invocationOf = (candidate: string): ScriptInvocation => {
+      const invocation = resolveScriptInvocation(shell, candidate.trim());
+      const launch = resolveShellLaunch({ file: invocation.exe, args: invocation.args }, () => helper);
+      return { ...invocation, exe: launch.file, args: launch.args };
+    };
+    let invocation = invocationOf(script);
+    if (context.templateVars.agentReply && config.script?.includes('{{agentReply}}')) {
+      const argumentLimit = await localScriptArgumentLimit(env);
+      if (!scriptInvocationFits(invocation, argumentLimit)) {
+        invocation = invocationOf(render((candidate) => scriptInvocationFits(invocationOf(candidate), argumentLimit)));
+      }
+    }
 
-    const exitCode = await runToCompletion({ exe, args, windowsVerbatimArguments, context, timeoutMs });
+    const exitCode = await runToCompletion({ ...invocation, env, context, timeoutMs });
     if (exitCode !== 0) {
       // The script's own answer, so the classified error: a plain Error here
       // reported every failing user script as a defect (Sentry DESKTOP-49).
@@ -71,13 +94,14 @@ export const runScriptAdapter: AutomationAdapter = {
  * budget is a real bound, which the host enforces on the process group. A superseded move stops waiting, and the
  * script goes on to that bound there, because nothing can reach a command already running on a host.
  */
-async function runOnHost(run: HostScriptRunner, script: string, context: AutomationContext, timeoutMs: number): Promise<AutomationOutcome> {
+async function runOnHost(run: HostScriptRunner, request: HostScriptRun, context: AutomationContext): Promise<AutomationOutcome> {
+  const { timeoutMs } = request;
   const superseded = new Promise<never>((_resolve, reject) => {
     const onAbort = (): void => reject(supersededError(context.signal));
     if (context.signal.aborted) onAbort();
     else context.signal.addEventListener('abort', onAbort, { once: true });
   });
-  const result = await Promise.race([run({ script, environment: scriptEnvironment(context), timeoutMs }), superseded]);
+  const result = await Promise.race([run(request), superseded]);
   if (result.error) throw new Error(result.error);
   if (result.timedOut) throw new AutomationTimeoutError(`Script did not finish within ${Math.round(timeoutMs / 60_000)} min and was stopped.`);
   if (result.code !== 0) throw new AutomationPermanentError(`Script exited with code ${String(result.code)}.`);
@@ -116,10 +140,12 @@ function resolveTimeoutMs(config: AutomationConfig): number {
  * characters that could break out, which is lossy; an environment variable is
  * not, so `"$KANGENTIC_TITLE"` gets the exact title on every shell.
  */
-function scriptEnvironment(context: AutomationContext): Record<string, string> {
+function scriptEnvironment(context: AutomationContext, local = false): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(context.templateVars)) {
-    env[`KANGENTIC_${toScreamingSnakeCase(name)}`] = value;
+    env[`KANGENTIC_${toScreamingSnakeCase(name)}`] = local && name === 'agentReply'
+      ? clipScriptReply(value, LOCAL_SCRIPT_REPLY_BYTES)
+      : value;
   }
   return env;
 }
@@ -143,10 +169,11 @@ function runToCompletion(options: {
   exe: string;
   args: string[];
   windowsVerbatimArguments?: boolean;
+  env: Record<string, string>;
   context: AutomationContext;
   timeoutMs: number;
 }): Promise<number> {
-  const { exe, args, windowsVerbatimArguments, context, timeoutMs } = options;
+  const { exe, args, windowsVerbatimArguments, env, context, timeoutMs } = options;
 
   return new Promise<number>((resolve, reject) => {
     // The move may have been superseded while `execute` asked for the shell,
@@ -156,18 +183,14 @@ function runToCompletion(options: {
       reject(supersededError(context.signal));
       return;
     }
-    // On macOS this runs the shell through the spawn-helper, so nothing the
-    // script starts holds Crashpad's exception port. The pid stays the shell's,
-    // which the group kill below relies on.
-    const launch = resolveShellLaunch({ file: exe, args });
     // Started in the pty host, never on this thread (`spawnOffMain`): on Windows
     // the start is a CreateProcess that holds whichever thread makes it. No
     // shell: the invocation is already `<shell> -c <script>`, and letting Node
     // add a second one would re-parse the script through cmd.exe.
-    const run = spawnOffMain(launch.file, launch.args, {
+    const run = spawnOffMain(exe, args, {
       cwd: context.cwd,
       // A script can start anything, so no Crashpad pipe name (child-env.ts).
-      env: childProcessEnv(scriptEnvironment(context)),
+      env,
       // Nothing reads the output, and an unread pipe fills and blocks a chatty
       // script. `ignore` closes stdin too, so a script that prompts fails fast
       // instead of waiting out its whole budget.

@@ -1,6 +1,8 @@
 import { isCmdShell, isPowerShellShell } from '../../../shared/paths';
 import { resolveShellArgs, type ShellInvocation } from './pty-spawn';
 import { parseWslShellSpec } from '../process-tag/task-process-tag';
+import { POSIX_SCRIPT_ARGUMENT_BYTES } from '../../shared/script-reply';
+import { execFileAsync } from '../../utility-process/off-main-exec';
 
 /**
  * Resolve a shell spec plus a script into the argv that RUNS the script and
@@ -68,4 +70,46 @@ export function resolveScriptInvocation(shell: string, script: string): ScriptIn
 
   // Every POSIX shell in the picker (bash, zsh, fish, nu) takes `-c`.
   return { exe: shell, args: ['-c', script] };
+}
+
+let posixArgumentLimit: Promise<number> | undefined;
+
+/** The host's aggregate argv and environment limit. macOS does not have Linux's single-string limit. */
+export async function localScriptArgumentLimit(env: Record<string, string>): Promise<number> {
+  if (process.platform === 'win32') return 0;
+  const fallback = process.platform === 'darwin' ? 256 * 1024 : POSIX_SCRIPT_ARGUMENT_BYTES;
+  posixArgumentLimit ??= execFileAsync('/usr/bin/getconf', ['ARG_MAX'], { timeout: 2_000 })
+    .then(({ stdout }) => {
+      const limit = Number(stdout.trim());
+      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('getconf did not return a positive argument limit.');
+      return limit;
+    })
+    .catch(() => {
+      // report-ok: this launch uses the conservative limit, and the next can probe again.
+      posixArgumentLimit = undefined;
+      return fallback;
+    });
+  const environmentBytes = Object.entries(env).reduce((bytes, [name, value]) => (
+    bytes + Buffer.byteLength(name) + Buffer.byteLength(value) + 2 + 8
+  ), 0);
+  return (await posixArgumentLimit) - environmentBytes;
+}
+
+export function scriptInvocationFits({ exe, args, windowsVerbatimArguments }: ScriptInvocation, argumentLimit: number): boolean {
+  if (process.platform !== 'win32') {
+    const argBytes = [exe, ...args].map((arg) => Buffer.byteLength(arg) + 1);
+    if (process.platform === 'linux' && argBytes.some((bytes) => bytes > POSIX_SCRIPT_ARGUMENT_BYTES)) return false;
+    // Count the pointers and the executable path as well as the NUL-terminated strings.
+    const totalBytes = argBytes.reduce((total, bytes) => total + bytes + 8, Buffer.byteLength(exe) + 17);
+    return totalBytes <= argumentLimit;
+  }
+
+  const commandLength = [exe, ...args].reduce((length, arg) => {
+    if (windowsVerbatimArguments || (arg && !/[ \t"]/.test(arg))) return length + 1 + arg.length;
+    // libuv surrounds the argument with quotes and escapes quotes and adjacent backslashes.
+    const escaped = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1');
+    return length + 3 + escaped.length;
+  }, 0);
+  // The leading separator counted above accounts for the terminating NUL.
+  return commandLength <= (windowsVerbatimArguments ? 8191 : 32767);
 }

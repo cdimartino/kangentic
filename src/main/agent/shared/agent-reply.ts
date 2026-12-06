@@ -1,9 +1,10 @@
+import { hasMemoryCitationTail, lastWordLine, normalizeMemoryCitationReply } from '../../../shared/agent-final-line-match';
 import type { TranscriptEntry } from '../../../shared/types';
 
 /**
  * The agent's reply at the end of its last turn: what `{{agentReply}}` resolves
  * to. The same final answer `kangentic_get_transcript` returns for
- * `view: "result"` (`filterTranscriptView`), with two differences that make it
+ * `view: "result"` (`filterTranscriptView`), with differences that make it
  * safe to hand to another agent:
  *
  * - **It never walks back past the turn.** `view: "result"` returns the last
@@ -16,11 +17,15 @@ import type { TranscriptEntry } from '../../../shared/types';
  *   message on its own transcript line, so a message with two text blocks
  *   parses as two assistant entries in a row. The final run of assistant
  *   entries is joined, text blocks only, with its line breaks.
+ * - **It drops terminal Codex memory citation metadata.** Routing and reply
+ *   forwarding see the answer without its citation footer.
  *
  * Null when the turn said nothing a reader could hand on.
  */
 export interface AgentReply {
   text: string;
+  /** The matching line when joining transcript records could change their Markdown context. */
+  finalLine?: string;
   /** The last entry of the reply, for a caller that wants to tell replies apart. */
   uuid: string;
   ts: number;
@@ -76,7 +81,8 @@ export function turnUserMessages(
   return messages.map((message) => message.text);
 }
 
-export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentReply | null {
+/** Select the reply's records before any display truncation changes their text. */
+export function finalAgentReplyEntries(entries: ReadonlyArray<TranscriptEntry>): TranscriptEntry[] {
   // The newest assistant entry with text, after the last real prompt.
   let lastIndex = -1;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -87,19 +93,60 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
       break;
     }
   }
-  if (lastIndex < 0) return null;
+  if (lastIndex < 0) return [];
 
   // The run of assistant entries it ends: the other blocks of the same message.
-  // A tool result, a user line, or a system line ends the run.
+  // A tool result, user line, or system line ends the run.
   let firstIndex = lastIndex;
   while (firstIndex > 0 && entries[firstIndex - 1].kind === 'assistant') firstIndex -= 1;
-  const text = entries
-    .slice(firstIndex, lastIndex + 1)
-    .map(textOf)
-    .filter((part) => part.trim().length > 0)
-    .join('\n\n')
-    .trim();
+  return entries.slice(firstIndex, lastIndex + 1);
+}
+
+export function finalAgentReply(
+  entries: ReadonlyArray<TranscriptEntry>,
+  clampUncleanedEntry: (entry: TranscriptEntry) => TranscriptEntry = (entry) => entry,
+): AgentReply | null {
+  const replyEntries = finalAgentReplyEntries(entries);
+  const last = replyEntries.at(-1);
+  if (!last) return null;
+
+  const parts = replyEntries
+    .filter((entry) => entry.kind === 'assistant')
+    .map((entry) => {
+      const text = textOf(entry);
+      return { entry, text, source: (entry.replyLeadingWhitespace ?? '') + text, phase: entry.replyPhase };
+    })
+    .filter((part) => part.text.trim().length > 0);
+  // Earlier records can contain their own Markdown and commentary verdicts.
+  const lastCommentary = parts.findLastIndex((part, index) => part.phase === 'commentary' && index < parts.length - 1);
+  // A recorded phase, including 'unphased', marks a complete assistant record.
+  const answerStart = Math.max(0, parts.findLastIndex((part) => part.phase !== undefined));
+  const answer = parts.slice(answerStart).map((part) => part.source).join('\n\n');
+  const forwardedText = (part: typeof parts[number]): string => textOf(clampUncleanedEntry(part.entry));
+  let cleanedAnswer = normalizeMemoryCitationReply(answer);
+  let text: string;
+  if (cleanedAnswer !== null) {
+    let cleanedStart = answerStart;
+    // A footer-only record can repeat the footer of the preceding answer.
+    while (cleanedAnswer === '' && cleanedStart > lastCommentary + 1) {
+      const previous = normalizeMemoryCitationReply(parts[cleanedStart - 1].source);
+      if (previous === null) break;
+      cleanedAnswer = previous;
+      cleanedStart -= 1;
+    }
+    const stableParts = parts.slice(0, cleanedStart)
+      .filter((part, index) => part.phase === 'partial_answer' || (index > lastCommentary && part.phase !== 'commentary'));
+    const earlier = stableParts.map((part) => (part.entry.replyLeadingWhitespace ?? '') + forwardedText(part));
+    text = [...earlier, cleanedAnswer].filter(Boolean).join('\n\n');
+  } else if (hasMemoryCitationTail(answer)) {
+    // Keep the source indentation so replay cannot turn an example into a footer.
+    const earlier = parts.slice(0, answerStart).map(forwardedText).join('\n\n').trimStart();
+    text = [earlier, answer].filter(Boolean).join('\n\n').trimEnd();
+  } else {
+    text = parts.map(forwardedText).join('\n\n').trim();
+  }
   if (!text) return null;
-  const last = entries[lastIndex];
-  return { text, uuid: last.uuid, ts: last.ts };
+  // A retained citation-shaped example was already checked at its record boundary.
+  const finalLine = hasMemoryCitationTail(text) ? lastWordLine(text) : null;
+  return { text, uuid: last.uuid, ts: last.ts, ...(finalLine !== null ? { finalLine } : {}) };
 }

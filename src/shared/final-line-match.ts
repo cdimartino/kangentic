@@ -18,6 +18,7 @@
  *    trailing zero-width space is not a line.
  *  - Runs of spaces.
  *
+ * A terminal Codex memory citation is removed before matching.
  * The line is the LAST one that still has a word in it after that, so a
  * closing code fence or a `---` rule after the real last line is skipped
  * rather than read as the answer. A line that appears only mid-message never
@@ -38,9 +39,8 @@
  * contain one; the one-time upgrade in `project-schema.ts` took a leading `!`
  * off every pattern saved before, when it meant nothing.
  *
- * Shared, not main-only: the runner, the eval harness
- * (`scripts/eval-condition-check.mjs`) and the tests all match through this
- * one function, so they cannot disagree about what a line means.
+ * The runner, eval harness and tests share reply extraction in
+ * `agent-final-line-match.ts` and use these same pattern rules.
  */
 import type { MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/runtime-macro';
@@ -203,18 +203,6 @@ function spaced(text: string): string {
 /** Lower case, punctuation, symbols and invisible characters to spaces, spaces collapsed, ends trimmed. */
 export function normalizeForMatch(text: string): string {
   return spaced(text).trim();
-}
-
-/**
- * The reply's last line that has a word in it once normalized, trimmed but
- * otherwise as written, or null when no line does.
- */
-export function finalMatchLine(reply: string | null | undefined): string | null {
-  const lines = (reply ?? '').split(/\r?\n/);
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (normalizeForMatch(lines[index]) !== '') return lines[index].trim();
-  }
-  return null;
 }
 
 /**
@@ -432,20 +420,6 @@ function trimmedOrNull(text: string | null | undefined): string | null {
   if (typeof text !== 'string') return null;
   const trimmed = text.trim();
   return trimmed ? trimmed : null;
-}
-
-/**
- * Match a Text match (one pattern per line) against an agent's final message.
- *
- * The reason names the line that was read either way ("The final line reads
- * ..."), so a run row says what the agent actually ended on, which is the
- * thing to look at when a row did not run. With no line to read, nothing is
- * met, `!` patterns included: there is nothing to compare.
- */
-export function matchFinalLine(value: string, reply: string | null | undefined): FinalLineMatch {
-  const line = finalMatchLine(reply);
-  if (line === null) return { met: false, reason: TEXT_MATCH_NO_REPLY_REASON };
-  return { met: textMatchMatches(value, line), reason: `The final line reads "${shownFinalLine(line)}".` };
 }
 
 /**

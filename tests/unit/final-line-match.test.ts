@@ -10,6 +10,7 @@
  * same real ending with the mark added, and says so.
  */
 import { describe, it, expect } from 'vitest';
+import { finalMatchLine, matchFinalLine, stripMemoryCitationFooter } from '../../src/shared/agent-final-line-match';
 import {
   TEXT_MATCH_NO_REPLY_REASON,
   TEXT_MATCH_PLACEHOLDER,
@@ -20,10 +21,8 @@ import {
   USER_TEXT_MATCH_RULED_OUT_REASON,
   textMatchVerdict,
   conditionKindsAsStored,
-  finalMatchLine,
   legacyTextMatch,
   lineMatchesPattern,
-  matchFinalLine,
   matchUserMessage,
   normalizeForMatch,
   normalizeTextMatch,
@@ -132,6 +131,135 @@ describe('matchFinalLine: the board rows on real endings', () => {
     const reply = `### Decisions made (0)\n\nNone.\n\n${renderClosingBlock(report)}`;
     expect(matchFinalLine('Verdict: Blocked', reply).met).toBe(true);
     expect(matchFinalLine('Verdict: Ready', reply).met).toBe(false);
+  });
+});
+
+describe('terminal Codex memory citations', () => {
+  const verdict = 'Verdict: Reverify';
+  const footer = [
+    '<oai-mem-citation>',
+    '<citation_entries>',
+    'example.md:1-2|note=[synthetic citation]',
+    '</citation_entries>',
+    '<rollout_ids>',
+    '</rollout_ids>',
+    '</oai-mem-citation>',
+  ].join('\n');
+
+  it('reads the verdict before a complete citation with CRLF and trailing whitespace', () => {
+    const reply = `${verdict}\n\n${footer}\n  `.replaceAll('\n', '\r\n');
+    expect(matchFinalLine(verdict, reply)).toEqual({ met: true, reason: `The final line reads "${verdict}".` });
+  });
+
+  it('reads the verdict before a citation with blank lines between required tags', () => {
+    const spacedFooter = footer.replaceAll('>\n<', '>\n  \n<');
+    expect(finalMatchLine(`${verdict}\n\n${spacedFooter}`)).toBe(verdict);
+  });
+
+  it.each([1, 2, 3])('removes a top-level footer indented by %i spaces', (indent) => {
+    const body = `Work complete.\n\n${verdict}`;
+    const reply = `${body}\n\n${footer.replace(/^/gm, ' '.repeat(indent))}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
+  it.each([
+    ['list', `- Work complete.\n${verdict}`, ''],
+    ['blockquote', `> Work complete.\n${verdict}`, ''],
+    ['verdict bullet', `- ${verdict}`, ''],
+    ['list with one-space lazy continuation', `- Work complete.\n${verdict}`, ' '],
+  ])('removes a footer immediately after a %s', (_shape, body, indent) => {
+    const reply = `${body}\n${footer.replace(/^/gm, indent)}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    const match = matchFinalLine(verdict, reply);
+    expect(match.met).toBe(true);
+    expect(match).toEqual(matchFinalLine(verdict, body));
+  });
+
+  it('removes a footer after a closed code fence and the real verdict', () => {
+    expect(finalMatchLine(`~~~xml\nExample\n~~~~\n${verdict}\n${footer}`)).toBe(verdict);
+  });
+
+  it('removes a footer after leaving a list with an unclosed fence', () => {
+    expect(finalMatchLine(`- \`\`\`xml\n  Example\n\n${verdict}\n${footer}`)).toBe(verdict);
+  });
+
+  it('removes a footer after a closed list fence and the real verdict', () => {
+    const reply = `- \`\`\`xml\n  Example\n  \`\`\`\n\n${verdict}\n${footer}`;
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
+  it.each([
+    ['tab-indented list content', '- \`\`\`xml\n\tExample\n  \`\`\`'],
+    ['a fence inside a closed HTML comment', '<!--\n\`\`\`\n-->'],
+  ])('handles a real verdict and a fenced example after %s', (_shape, prefix) => {
+    const reply = `${prefix}\n\n${verdict}\n${footer}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(`${prefix}\n\n${verdict}`);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+
+    const example = `${prefix}\n\n\`\`\`\n${verdict}\n${footer}`;
+    expect(stripMemoryCitationFooter(example)).toBe(example);
+    expect(matchFinalLine(verdict, example).met).toBe(false);
+  });
+
+  it('ignores a verdict inside the citation and treats a citation-only reply as empty', () => {
+    const footerWithVerdict = footer.replace('example.md:1-2|note=[synthetic citation]', verdict);
+    expect(matchFinalLine(verdict, `More work remains.\n${footerWithVerdict}`)).toEqual({
+      met: false,
+      reason: 'The final line reads "More work remains.".',
+    });
+    expect(matchFinalLine(`!${verdict}`, footerWithVerdict)).toEqual({ met: false, reason: TEXT_MATCH_NO_REPLY_REASON });
+  });
+
+  it('routes after a closed disclosure with only a newline before the footer', () => {
+    const body = `<details>\n<summary>Review context</summary>\n</details>\n${verdict}`;
+    const reply = `${body}\n${footer}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
+  it('routes after a disclosure closed inline in a later paragraph', () => {
+    const body = `<details>\n<summary>Review context</summary>\n\nThe head changed.</details>\n\n${verdict}`;
+    const reply = `${body}\n${footer}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
+  it('removes a repeated terminal footer in one pass', () => {
+    const cleaned = stripMemoryCitationFooter(`${verdict}\n${footer}\n\n${footer}`);
+    expect(cleaned).toBe(verdict);
+    expect(stripMemoryCitationFooter(cleaned)).toBe(cleaned);
+  });
+
+  it('removes a real footer after retaining an adjacent list example', () => {
+    const body = `- Example\n\n${footer.replace(/^/gm, '  ')}`;
+    expect(stripMemoryCitationFooter(`${body}\n\n${footer}`)).toBe(body);
+  });
+
+  it.each([
+    ['missing outer close', footer.replace('\n</oai-mem-citation>', '')],
+    ['mismatched section', footer.replace('</citation_entries>', '</rollout_ids>')],
+    ['nested reserved tag', footer.replace('example.md:1-2|note=[synthetic citation]', '<oai-mem-citation>')],
+    ['nonterminal block', `${footer}\nMore work remains.`],
+    ['fenced example', `\`\`\`xml\n${footer}\n\`\`\``],
+    ['backtick-fenced example through EOF', `\`\`\`xml\n${verdict}\n${footer}`],
+    ['tilde-fenced example through EOF after a shorter marker', `~~~~xml\n~~~\n${verdict}\n${footer}`],
+    ['list-fenced example through EOF', `- \`\`\`xml\n  ${verdict}\n${footer.replace(/^/gm, '  ')}`],
+    ['unfenced example in a list item', `- Example\n\n${footer.replace(/^/gm, '  ')}`],
+    ['list-fenced opener with a flush-left closing tag', `- \`\`\`xml\n  ${verdict}\n${footer.replace(/^(?!<\/oai-mem-citation>)/gm, '  ')}`],
+    ['unfenced list opener with a flush-left closing tag', `- Example\n\n  ${verdict}\n\n${footer.replace(/^(?!<\/oai-mem-citation>)/gm, '  ')}`],
+    ['top-level fenced example after a closed list fence', `- \`\`\`xml\n  Example\n  \`\`\`\n\n\`\`\`\n${verdict}\n${footer}`],
+    ['fenced example after a thematic break', `- - -\n  \`\`\`\n${verdict}\n${footer}`],
+    ['example inside an open disclosure', `<details>\n${verdict}\n${footer}`],
+    ['example inside an open disclosure across Markdown blocks', `<details>\n\n${verdict}\n\n${footer}`],
+    ['example inside an open HTML comment', `<!--\n${verdict}\n${footer}`],
+    ['four-space-indented example', footer.replace(/^/gm, '    ')],
+    ['tab-indented example', footer.replace(/^/gm, '\t')],
+    ['inline opening tag', `Example: ${footer}`],
+  ])('preserves a %s', (_shape, text) => {
+    const reply = `${verdict}\n\n${text}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(reply);
+    expect(matchFinalLine(verdict, reply).met).toBe(false);
   });
 });
 

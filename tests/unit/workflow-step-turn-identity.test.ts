@@ -32,6 +32,7 @@
  * that fails is reported rather than thrown, so recovery can retry it.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { FinalLineReply } from '../../src/shared/agent-final-line-match';
 import type { IpcContext } from '../../src/main/ipc/ipc-context';
 import type { TurnEndedPayload } from '../../src/main/pty/session-manager';
 import type { ColumnAutomation } from '../../src/shared/types';
@@ -561,7 +562,7 @@ describe('the workflow step and the turn it judged', () => {
       }));
     }
 
-    function runWithReply(reply: string | null): ReturnType<typeof runWorkflowStep> {
+    function runWithReply(reply: FinalLineReply): ReturnType<typeof runWorkflowStep> {
       return runWorkflowStep(context, {
         payload: PAYLOAD,
         columnId: 'lane-executing',
@@ -569,6 +570,19 @@ describe('the workflow step and the turn it judged', () => {
         readAgentReply: async () => reply,
       });
     }
+
+    it.each(['Needs owner: approve wording?', 'No changes needed: already done'])(
+      'continues normal workflow judging when a fenced example says %s', async (directive) => {
+        answers({ resource: false, mainFailsToo: false });
+        const footer = '\n<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>';
+        const text = `Earlier response.\n\`\`\`\n\n\`\`\`\n${directive}${footer}`;
+
+        await expect(runWithReply({ text, finalLine: '</oai-mem-citation>' }))
+          .resolves.toMatchObject({ verdict: 'stopped', reason: 'The gate has not been run.' });
+        expect(hoisted.checkAutomationConditions).toHaveBeenCalledTimes(2);
+        expect(hoisted.handleTaskMove).not.toHaveBeenCalled();
+      },
+    );
 
     it('says stopped, naming no blocker, when the reply names nothing the rows know (the incident)', async () => {
       answers({ resource: false, mainFailsToo: false });

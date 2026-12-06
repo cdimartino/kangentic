@@ -8,7 +8,8 @@
  * - Output goes nowhere. A reply is one frame, and a chatty script would overflow it and read as a failure of a
  *   script that passed. Nobody reads a script's output here either.
  * - The environment is bounded. A request is one frame too, and Linux refuses a single variable past 128 KiB, so a
- *   long `{{agentReply}}` could fail every script on a turn end. What does not fit is left out and named.
+ *   long `{{agentReply}}` could fail every script on a turn end. Reply text is clipped here.
+ *   Other variables that do not fit are left out and named.
  * - A superseded move cannot stop it. There is no call to reach a running command, so it goes on to its own bound
  *   on the host, and the run is recorded as superseded here.
  *
@@ -16,21 +17,24 @@
  * board is POSIX, and a host's fish or nushell would not run it.
  */
 
+import { clipScriptReply, POSIX_SCRIPT_ARGUMENT_BYTES, SCRIPT_REPLY_VARIABLE } from '../shared/script-reply';
 import { agentPathsForProjectPath } from './host-paths';
 import { hostAccessFor } from './host-transfer';
-import type { HostCommandResult } from './protocol/messages';
+import type { HostCommandRequest, HostCommandResult } from './protocol/messages';
+import { MAX_FRAME_JSON_BYTES } from './protocol/frame-codec';
 import { RefusalError } from '../../shared/refusal';
 
 /** The script is `$1`, an argument and never part of this text. */
 const WRAPPER = 'sh -c "$1" kangentic-script </dev/null >/dev/null 2>&1';
 
-/** Past this one variable is left out, well inside the kernel's 128 KiB and the frame. */
+/** Maximum combined name and value bytes for one remote script environment entry. */
 const MAX_VARIABLE_BYTES = 32 * 1024;
 /** All of them together, leaving a frame's 256 KiB room for the script and the envelope. */
 const MAX_ENVIRONMENT_BYTES = 128 * 1024;
 
 export interface HostScriptRun {
   script: string;
+  fitScript?: (fits: (script: string) => boolean) => string;
   environment: Record<string, string>;
   timeoutMs: number;
 }
@@ -42,13 +46,18 @@ export interface HostScriptResult extends HostCommandResult {
 
 export type HostScriptRunner = (run: HostScriptRun) => Promise<HostScriptResult>;
 
+const MAX_AGENT_REPLY_BYTES = MAX_VARIABLE_BYTES - Buffer.byteLength(SCRIPT_REPLY_VARIABLE);
+
 /** The variables that fit, smallest first so one long value costs only itself, and the names of the rest. */
 export function boundedHostEnvironment(environment: Record<string, string>): { fits: Record<string, string>; omitted: string[] } {
   const fits: Record<string, string> = {};
   const omitted: string[] = [];
   let total = 0;
   const bySize = Object.entries(environment)
-    .map(([name, value]) => ({ name, value, bytes: Buffer.byteLength(name) + Buffer.byteLength(value) }))
+    .map(([name, text]) => {
+      const value = name === SCRIPT_REPLY_VARIABLE ? clipScriptReply(text, MAX_AGENT_REPLY_BYTES) : text;
+      return { name, value, bytes: Buffer.byteLength(name) + Buffer.byteLength(value) };
+    })
     .sort((left, right) => left.bytes - right.bytes);
   for (const { name, value, bytes } of bySize) {
     if (bytes > MAX_VARIABLE_BYTES || total + bytes > MAX_ENVIRONMENT_BYTES) {
@@ -67,17 +76,20 @@ export function hostScriptRunner(projectPath: string | null | undefined, localFo
   const paths = agentPathsForProjectPath(projectPath);
   const { hostId } = paths;
   if (!hostId) return null;
-  return async ({ script, environment, timeoutMs }) => {
+  return async ({ script, fitScript, environment, timeoutMs }) => {
     const access = hostAccessFor(hostId);
     if (!access) throw new RefusalError('This project\'s host is not available, so the script did not run.');
     const { fits, omitted } = boundedHostEnvironment(environment);
-    const result = await access.runCommand({
+    const request = (candidate: string): HostCommandRequest => ({
       file: 'sh',
-      args: ['-c', WRAPPER, 'kangentic-script', script],
+      args: ['-c', WRAPPER, 'kangentic-script', candidate],
       cwd: paths.toAgent(localFolder),
       env: fits,
       timeoutMs,
     });
+    const fitsScript = (candidate: string): boolean => Buffer.byteLength(candidate) < POSIX_SCRIPT_ARGUMENT_BYTES
+      && Buffer.byteLength(JSON.stringify({ t: 'request', id: 0, method: 'runCommand', params: request(candidate) })) <= MAX_FRAME_JSON_BYTES - 1024;
+    const result = await access.runCommand(request(fitScript && !fitsScript(script) ? fitScript(fitsScript) : script));
     return { ...result, omittedVariables: omitted };
   };
 }
