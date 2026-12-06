@@ -8,8 +8,8 @@ import { fitInlineReply } from '../shared/script-reply';
  * Substitute every template variable in an automation's config, applying each
  * FIELD's own escape.
  *
- * The runner normally does this before calling the adapter. Run script calls
- * the same interpolation at launch, when it knows the command's size limit.
+ * The runner does this before calling the adapter and can repeat it once the
+ * launch target supplies its size limit.
  *
  * Only fields the manifest marks `templateVariables` are touched. A `method`
  * select or a `headers` block is left exactly as written.
@@ -42,6 +42,19 @@ export function interpolateAutomationConfig(
   }
 
   return next;
+}
+
+export function prepareAutomationConfig(
+  original: AutomationConfig,
+  fields: readonly AutomationField[],
+  variables: Record<string, string>,
+): { config: AutomationConfig; fitScript?: (fits: (script: string) => boolean) => string } {
+  const config = interpolateAutomationConfig(original, fields, variables);
+  if (!variables.agentReply || !original.script?.includes('{{agentReply}}')) return { config };
+  return {
+    config,
+    fitScript: (fits) => interpolateAutomationConfig(original, fields, variables, (script) => fits(script.trim())).script?.trim() ?? '',
+  };
 }
 
 /**

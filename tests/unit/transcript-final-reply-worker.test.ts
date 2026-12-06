@@ -117,9 +117,10 @@ describe('transcript.finalReply', () => {
     expect(requestedStarts).toEqual([0]);
   });
 
-  it.each([false, true])('keeps the original Codex truncation marker (display read first: %s)', async (displayFirst) => {
-    const text = 'A'.repeat(37_000);
-    const marker = '[truncated 17000 chars]';
+  it.each([[false, ''], [true, ''], [false, '\n</oai-mem-citation>'], [true, '\n</oai-mem-citation>']] as const)(
+    'keeps the original Codex truncation marker (display read first: %s, tail: %s)', async (displayFirst, tail) => {
+    const text = 'A'.repeat(37_000) + tail;
+    const marker = '[truncated ' + (text.length - MAX_SPAN_CHARS) + ' chars]';
     const expected = `${text.slice(0, MAX_SPAN_CHARS)}\n${marker}`;
     const file = path.join(tmpDir, 'codex-rollout.jsonl');
     fs.writeFileSync(file, JSON.stringify({
@@ -159,13 +160,29 @@ describe('transcript.finalReply', () => {
       name: `display-warmed flush-left footer after ${shape}`, displayFirst: true, answer, separation: '\n', indent: 0,
     })),
     ...[
+      ['an inline placeholder', 'Use <branch> as the value.'],
+      ['an open tag in a status table', '| Status |\n| --- |\n| <strong>Pending |'],
+    ].map(([shape, prefix]) => ({
+      name: 'a display-warmed footer after ' + shape, displayFirst: true,
+      answer: [prefix, verdict].join('\n\n'), separation: '\n', indent: 0,
+    })),
+    {
+      name: 'a display-warmed disclosure with a close inside a table cell', displayFirst: true,
+      answer: ['<details>', '| Example |\n| --- |\n| </details> |', verdict].join('\n\n'),
+      separation: '\n\n', indent: 0, preserveFooter: true,
+    },
+    {
+      name: 'reply-only indentation absent from the display payload', displayFirst: true,
+      answer: verdict, separation: '\n\n', indent: 0, leading: ' '.repeat(1_000_000),
+    },
+    ...[
       ['a list fence', `- \`\`\`xml\n  ${verdict}`, '\n'],
       ['an unfenced list item', `- Example\n\n  ${verdict}`, '\n\n'],
     ].map(([shape, answer, separation]) => ({
       name: `a display-warmed literal opener inside ${shape} with a flush-left close`,
       displayFirst: true, answer, separation, indent: 2, preserveFooter: true,
     })),
-  ])('reads a Codex reply with $name', async ({ displayFirst, answer, separation, indent, preserveFooter = false }) => {
+  ])('reads a Codex reply with $name', async ({ displayFirst, answer, separation, indent, preserveFooter = false, leading = '' }) => {
     const footer = [
       '<oai-mem-citation>', '<citation_entries>',
       `example.md:1-3|note=[${'synthetic note '.repeat(60)}]`,
@@ -178,7 +195,7 @@ describe('transcript.finalReply', () => {
     fs.writeFileSync(file, JSON.stringify({
       timestamp: '2026-06-12T10:00:00Z',
       type: 'response_item',
-      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: leading + text }] },
     }) + '\n');
     const facts = { ...FACTS, sessionType: 'codex_agent' };
     const parseTranscript = vi.fn(async () => ({
@@ -196,7 +213,7 @@ describe('transcript.finalReply', () => {
 
     expect(matchFinalLine(verdict, text).met).toBe(!preserveFooter);
     for (const reply of [fresh, cached]) {
-      expect(reply?.text).toBe(preserveFooter ? text : answer);
+      expect(reply?.text).toBe(preserveFooter ? text : leading + answer);
       expect(matchFinalLine(verdict, reply).met).toBe(!preserveFooter);
     }
     expect(parseTranscript).toHaveBeenCalledTimes(1);
@@ -207,6 +224,7 @@ describe('transcript.finalReply', () => {
       kind: 'assistant',
       blocks: [{ type: 'text', text: displayText }],
     });
+    expect(display.entries[0]).not.toHaveProperty('replyLeadingWhitespace');
   });
 
   it.each([

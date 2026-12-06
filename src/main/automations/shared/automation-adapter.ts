@@ -130,6 +130,8 @@ export interface AutomationContext {
   runId: string;
   /** The running automation's own name, for a record it writes (the reason on a move it makes). */
   automationName?: string;
+  /** Ask the runner to fit inline reply substitutions to a launch target's limit. */
+  fitScript?: (fits: (script: string) => boolean) => string;
   onProgress?: (phase: string) => void;
 }
 
@@ -156,8 +158,6 @@ export interface PendingPrompt {
 export interface AutomationAdapter {
   readonly id: AutomationType;
   readonly manifest: AutomationManifestEntry;
-  /** Run script needs the launch target before it can size inline replies. */
-  readonly interpolateAtLaunch?: true;
   /**
    * The one-line sentence shown on the automation's row. Must never throw, on
    * any config including `{}`, because a half-built draft renders through it.

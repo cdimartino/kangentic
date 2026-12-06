@@ -18,7 +18,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
+import type { AutomationConfig } from '../../src/shared/types';
+import { prepareAutomationConfig } from '../../src/main/automations/interpolate-config';
+import { runScriptAdapter as adapter } from '../../src/main/automations/adapters/run-script';
 import { buildConditionPrompt } from '../../src/main/automations/condition-check/condition-prompt';
 import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
 import { readFinalReply } from '../../src/main/agent/message-trail-read';
@@ -36,6 +38,13 @@ import type { Task } from '../../src/shared/types';
 const SHELL = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
 // A sleep long enough to be killed, short enough not to hang CI.
 const SLEEP = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > nul' : 'sleep 30';
+
+const runScriptAdapter = {
+  execute(original: AutomationConfig, context: AutomationContext) {
+    const { config, fitScript } = prepareAutomationConfig(original, adapter.manifest.fields, context.templateVars);
+    return adapter.execute(config, { ...context, fitScript });
+  },
+};
 
 function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<string, string>; shell?: string } = {}): AutomationContext {
   return {
@@ -143,6 +152,14 @@ describe('run_script', () => {
       `case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit ${code};; esac`
     )).join('\n');
     const result = await runScriptAdapter.execute({ script }, makeContext({ templateVars: { agentReply } }));
+    expect(result.detail).toBe('exit 0');
+  });
+
+  it.runIf(process.platform === 'darwin')('keeps a fitting reply environment value above 96 KiB on macOS', async () => {
+    const agentReply = '€'.repeat(34_000) + '\nVerdict: Reverify';
+    const result = await runScriptAdapter.execute({
+      script: 'case "$KANGENTIC_AGENT_REPLY" in *"Verdict: Reverify") exit 0;; *) exit 7;; esac',
+    }, makeContext({ templateVars: { agentReply } }));
     expect(result.detail).toBe('exit 0');
   });
 

@@ -2,11 +2,10 @@ import { AUTOMATION_MANIFEST, DEFAULT_SCRIPT_TIMEOUT_MINUTES } from '../../../..
 import type { AutomationConfig } from '../../../../shared/types';
 import { describeAutomation } from '../../../../shared/automation-describe';
 import { englishI18n } from '../../../../shared/i18n/english';
-import { localScriptArgumentLimit, resolveScriptInvocation, scriptInvocationFits, type ScriptInvocation } from '../../../pty/spawn/script-invocation';
-import { interpolateAutomationConfig } from '../../interpolate-config';
+import { localScriptArgumentLimit, posixScriptInvocationBytes, resolveScriptInvocation, scriptInvocationFits, type ScriptInvocation } from '../../../pty/spawn/script-invocation';
 import { findExecutableSpawnHelper, resolveShellLaunch } from '../../../pty/spawn/shell-launch';
 import { childProcessEnv } from '../../../shared/child-env';
-import { clipScriptReply, LOCAL_SCRIPT_REPLY_BYTES } from '../../../shared/script-reply';
+import { clipScriptReply, POSIX_SCRIPT_ARGUMENT_BYTES, SCRIPT_REPLY_VARIABLE } from '../../../shared/script-reply';
 import { childHasExited, killChildTreeByPid } from '../../../shared/child-tree-stop';
 import { spawnOffMain } from '../../../utility-process/off-main-spawn';
 import type { AutomationAdapter, AutomationContext, AutomationOutcome } from '../../shared/automation-adapter';
@@ -39,7 +38,6 @@ import type { HostScriptRun, HostScriptRunner } from '../../../remote/host-scrip
 export const runScriptAdapter: AutomationAdapter = {
   id: 'run_script',
   manifest: AUTOMATION_MANIFEST.run_script,
-  interpolateAtLaunch: true,
 
   // Delegated so the row sentence has ONE definition: the renderer draws it
   // on every row in the Column Manager and cannot import this file.
@@ -49,21 +47,18 @@ export const runScriptAdapter: AutomationAdapter = {
   },
 
   async execute(config, context) {
-    const render = (fits?: (script: string) => boolean): string => (
-      interpolateAutomationConfig(config, AUTOMATION_MANIFEST.run_script.fields, context.templateVars, fits).script ?? ''
-    ).trim();
-    const script = render();
+    const script = config.script?.trim();
     if (!script) return { detail: 'No script to run.' };
 
     const timeoutMs = resolveTimeoutMs(config);
     // A remote project's folder is on its host, and `context.cwd` is an empty stand-in.
     if (context.runOnHost) {
-      return runOnHost(context.runOnHost, { script, fitScript: render, environment: scriptEnvironment(context), timeoutMs }, context);
+      return runOnHost(context.runOnHost, { script, fitScript: context.fitScript, environment: scriptEnvironment(context), timeoutMs }, context);
     }
     // The SAME shell the user's terminals run, in its non-interactive form, so
     // a script behaves the way it does when they test it by hand.
     const shell = await context.sessionHost.getShell();
-    const env = childProcessEnv(scriptEnvironment(context, true));
+    const env = childProcessEnv(scriptEnvironment(context));
     // Count the spawn-helper's argv on macOS. The helper execs the shell in place.
     const helper = process.platform === 'darwin' ? findExecutableSpawnHelper() : null;
     const invocationOf = (candidate: string): ScriptInvocation => {
@@ -72,10 +67,24 @@ export const runScriptAdapter: AutomationAdapter = {
       return { ...invocation, exe: launch.file, args: launch.args };
     };
     let invocation = invocationOf(script);
-    if (context.templateVars.agentReply && config.script?.includes('{{agentReply}}')) {
-      const argumentLimit = await localScriptArgumentLimit(env);
-      if (!scriptInvocationFits(invocation, argumentLimit)) {
-        invocation = invocationOf(render((candidate) => scriptInvocationFits(invocationOf(candidate), argumentLimit)));
+    const reply = env[SCRIPT_REPLY_VARIABLE];
+    const replyBytes = reply ? Buffer.byteLength(reply) : 0;
+    const posix = process.platform !== 'win32';
+    if (context.fitScript || (posix && replyBytes > 96 * 1024)) {
+      let argumentLimit = await localScriptArgumentLimit(env);
+      if (reply && posix) {
+        const perEntryBudget = process.platform === 'linux'
+          ? POSIX_SCRIPT_ARGUMENT_BYTES - Buffer.byteLength(SCRIPT_REPLY_VARIABLE) - 2 : Infinity;
+        if (replyBytes > perEntryBudget || posixScriptInvocationBytes(invocation) > argumentLimit) {
+          const minimum = context.fitScript ? invocationOf(context.fitScript(() => false)) : invocation;
+          const replyBudget = Math.min(perEntryBudget, argumentLimit + replyBytes - posixScriptInvocationBytes(minimum));
+          const value = clipScriptReply(reply, replyBudget);
+          env[SCRIPT_REPLY_VARIABLE] = value;
+          argumentLimit += replyBytes - Buffer.byteLength(value);
+        }
+      }
+      if (context.fitScript && !scriptInvocationFits(invocation, argumentLimit)) {
+        invocation = invocationOf(context.fitScript((candidate) => scriptInvocationFits(invocationOf(candidate), argumentLimit)));
       }
     }
 
@@ -140,12 +149,10 @@ function resolveTimeoutMs(config: AutomationConfig): number {
  * characters that could break out, which is lossy; an environment variable is
  * not, so `"$KANGENTIC_TITLE"` gets the exact title on every shell.
  */
-function scriptEnvironment(context: AutomationContext, local = false): Record<string, string> {
+function scriptEnvironment(context: AutomationContext): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(context.templateVars)) {
-    env[`KANGENTIC_${toScreamingSnakeCase(name)}`] = local && name === 'agentReply'
-      ? clipScriptReply(value, LOCAL_SCRIPT_REPLY_BYTES)
-      : value;
+    env[`KANGENTIC_${toScreamingSnakeCase(name)}`] = value;
   }
   return env;
 }

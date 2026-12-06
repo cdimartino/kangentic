@@ -10,19 +10,29 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
 import { readFinalReply } from '../../src/main/agent/message-trail-read';
-import { resetForTests } from '../../src/main/agent/transcript-cache';
+import { MAX_SPAN_CHARS, resetForTests } from '../../src/main/agent/transcript-cache';
 import { finalMatchLine, matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { buildConditionPrompt } from '../../src/main/automations/condition-check/condition-prompt';
-import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
+import type { AutomationConfig } from '../../src/shared/types';
+import { prepareAutomationConfig } from '../../src/main/automations/interpolate-config';
+import { runScriptAdapter as adapter } from '../../src/main/automations/adapters/run-script';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 import { runHostCommand } from '../../src/main/remote/helper/host-command';
 import { setRemoteProjectLookup } from '../../src/main/remote/host-paths';
 import { boundedHostEnvironment, hostScriptRunner } from '../../src/main/remote/host-script';
 import { setHostAccessLookup, type HostAccess } from '../../src/main/remote/host-transfer';
 import type { HostCommandRequest, HostCommandResult } from '../../src/main/remote/protocol/messages';
+import { encodeFrame } from '../../src/main/remote/protocol/frame-codec';
 
 const SHELL = path.resolve('/mock/config/remote-projects/p1');
 const STAND_IN = path.join(SHELL, '.kangentic', 'worktrees', '12');
+
+const runScriptAdapter = {
+  execute(original: AutomationConfig, context: AutomationContext) {
+    const { config, fitScript } = prepareAutomationConfig(original, adapter.manifest.fields, context.templateVars);
+    return adapter.execute(config, { ...context, fitScript });
+  },
+};
 
 function contextWith(run: AutomationContext['runOnHost'], signal: AbortSignal = new AbortController().signal, templateVars: Record<string, string> = { title: 'A task' }): AutomationContext {
   return { cwd: STAND_IN, runOnHost: run, signal, templateVars, sessionHost: { getShell: vi.fn(async () => 'bash') } } as unknown as AutomationContext;
@@ -103,6 +113,21 @@ describe('a script on a remote project', () => {
     expect(result.detail).toContain('KANGENTIC_DESCRIPTION');
   });
 
+  it('keeps the original script when the reply would overflow the SSH frame', async () => {
+    const script = 'exit 0\n#' + '"'.repeat(100_000) + 'x'.repeat(25_028);
+    const run = vi.fn(async (params: HostCommandRequest) => {
+      encodeFrame({ kind: 1, offset: 0, json: { t: 'request', id: 1, method: 'runCommand', params } });
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    });
+    setHostAccessLookup(() => access(run));
+    const result = await runScriptAdapter.execute({ script }, contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, {
+      description: 'd'.repeat(27_500), agentReply: 'r'.repeat(37_000),
+    }));
+    expect(run.mock.calls[0][0].args?.[3]).toBe(script);
+    expect(run.mock.calls[0][0].env).toEqual({ KANGENTIC_DESCRIPTION: 'd'.repeat(27_500) });
+    expect(result.detail).toContain('KANGENTIC_AGENT_REPLY');
+  });
+
   it.each([
     ['a long complete footer', 46_000, true],
     ['a long malformed footer', 38_000, false],
@@ -131,7 +156,7 @@ describe('a script on a remote project', () => {
       await readFinalReply(adapter, facts);
       const reply = await readFinalReply(adapter, facts);
       expect(parseTranscript).toHaveBeenCalledTimes(1);
-      expect(finalMatchLine(reply)).toBe(complete ? verdict : '</oai-mem-citation>');
+      expect(finalMatchLine(reply)).toBe(complete ? verdict : '[truncated ' + (answer.length + 1 + footer.length - MAX_SPAN_CHARS) + ' chars]');
       expect(matchFinalLine(verdict, reply).met).toBe(complete);
 
       let environmentReply: string | undefined;

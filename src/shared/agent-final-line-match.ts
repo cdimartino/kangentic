@@ -1,4 +1,6 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
+import { gfmTable } from 'micromark-extension-gfm-table';
 import { Parser, defaultTreeAdapter, html, type DefaultTreeAdapterMap, type Token } from 'parse5';
 import { normalizeForMatch, shownFinalLine, TEXT_MATCH_NO_REPLY_REASON, textMatchMatches, type FinalLineMatch } from './final-line-match';
 
@@ -117,17 +119,22 @@ type HtmlScope = Array<string | HtmlScope>;
 function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly MarkdownNode[]): boolean {
   const root: HtmlScope = [];
   const scopes = [root];
-  const pending: Array<{ node: MarkdownNode; scope: HtmlScope }> = nodes
+  const pending: Array<{ node: MarkdownNode; scope: HtmlScope; inline?: boolean }> = nodes
     .map((node) => ({ node, scope: root })).reverse();
   for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
-    const { node, scope } = entry;
+    const { node, scope, inline } = entry;
     const { type, position, children } = node;
     const start = position?.start.offset;
     const end = position?.end.offset;
     if (start === undefined || end === undefined || start >= offset) continue;
     if (type === 'html') {
       const text = scope !== root && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
-      scope.push(text);
+      const openingTag = inline ? /^<([a-z][\w-]*)\b/i.exec(text)?.[1] : undefined;
+      if (!openingTag || html.getTagID(openingTag.toLowerCase()) !== html.TAG_ID.UNKNOWN) scope.push(text);
+    } else if (type === 'table') {
+      // The renderer treats a Markdown table as its own HTML scope.
+      scope.push('<table></table>');
+      continue;
     } else if (type === 'paragraph' || (end <= offset && (type === 'heading' || type === 'code' || type === 'thematicBreak'))) {
       // A Markdown paragraph starts a new block even when its AST includes the footer.
       scope.push('<div></div>');
@@ -140,7 +147,7 @@ function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly 
         scopes.push(childScope);
       }
       for (let index = children.length - 1; index >= 0; index -= 1) {
-        pending.push({ node: children[index], scope: childScope });
+        pending.push({ node: children[index], scope: childScope, inline: inline || type === 'paragraph' });
       }
     }
   }
@@ -174,7 +181,10 @@ export function normalizeMemoryCitationReply(reply: string): string | null {
   let start = citationFooterStart(lines, end);
   if (start === null) return null;
 
-  const nodes = fromMarkdown(trimmed).children;
+  const nodes = fromMarkdown(trimmed, {
+    extensions: [gfmTable()],
+    mdastExtensions: [gfmTableFromMarkdown()],
+  }).children;
   let nodeIndex = nodes.length - 1;
   let line = lines.length;
   let lineOffset = trimmed.length + 1;

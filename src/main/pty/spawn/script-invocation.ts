@@ -100,8 +100,7 @@ export function scriptInvocationFits({ exe, args, windowsVerbatimArguments }: Sc
     const argBytes = [exe, ...args].map((arg) => Buffer.byteLength(arg) + 1);
     if (process.platform === 'linux' && argBytes.some((bytes) => bytes > POSIX_SCRIPT_ARGUMENT_BYTES)) return false;
     // Count the pointers and the executable path as well as the NUL-terminated strings.
-    const totalBytes = argBytes.reduce((total, bytes) => total + bytes + 8, Buffer.byteLength(exe) + 17);
-    return totalBytes <= argumentLimit;
+    return posixScriptInvocationBytes({ exe, args }) <= argumentLimit;
   }
 
   const commandLength = [exe, ...args].reduce((length, arg) => {
@@ -112,4 +111,8 @@ export function scriptInvocationFits({ exe, args, windowsVerbatimArguments }: Sc
   }, 0);
   // The leading separator counted above accounts for the terminating NUL.
   return commandLength <= (windowsVerbatimArguments ? 8191 : 32767);
+}
+
+export function posixScriptInvocationBytes({ exe, args }: ScriptInvocation): number {
+  return [exe, ...args].reduce((total, arg) => total + Buffer.byteLength(arg) + 9, Buffer.byteLength(exe) + 17);
 }

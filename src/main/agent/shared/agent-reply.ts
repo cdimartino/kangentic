@@ -162,6 +162,7 @@ export function finalAgentReply(
   const answerStart = Math.max(0, parts.findLastIndex((part) => part.phase !== undefined));
   const answer = parts.slice(answerStart).map((part) => part.source).join('\n\n');
   const forwardedText = (part: typeof parts[number]): string => textOf(clampUncleanedEntry(part.entry));
+  const forwardedSource = (part: typeof parts[number]): string => (part.entry.replyLeadingWhitespace ?? '') + forwardedText(part);
   let cleanedAnswer = normalizeMemoryCitationReply(answer);
   let text: string;
   if (cleanedAnswer !== null) {
@@ -175,12 +176,13 @@ export function finalAgentReply(
     }
     const stableParts = parts.slice(0, cleanedStart)
       .filter((part, index) => part.phase === 'partial_answer' || (index > lastCommentary && part.phase !== 'commentary'));
-    const earlier = stableParts.map((part) => (part.entry.replyLeadingWhitespace ?? '') + forwardedText(part));
+    const earlier = stableParts.map(forwardedSource);
     text = [...earlier, cleanedAnswer].filter(Boolean).join('\n\n');
   } else if (hasMemoryCitationTail(answer)) {
     // Keep the source indentation so replay cannot turn an example into a footer.
     const earlier = parts.slice(0, answerStart).map(forwardedText).join('\n\n').trimStart();
-    text = [earlier, answer].filter(Boolean).join('\n\n').trimEnd();
+    const retainedAnswer = parts.slice(answerStart).map(forwardedSource).join('\n\n');
+    text = [earlier, retainedAnswer].filter(Boolean).join('\n\n').trimEnd();
   } else {
     text = parts.map(forwardedText).join('\n\n').trim();
   }

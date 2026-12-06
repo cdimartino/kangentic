@@ -10,7 +10,7 @@ import { createChokepointReporter } from '../analytics/handled-report';
 import { applyParkedRevision } from './sent-message-runs';
 import { userFacingDetailOf } from '../pty/paste-engine';
 import type { ConditionCheckLimits } from './condition-check/condition-check';
-import { interpolateAutomationConfig, interpolateTextMatch } from './interpolate-config';
+import { interpolateAutomationConfig, interpolateTextMatch, prepareAutomationConfig } from './interpolate-config';
 import { hasCondition, hasFinalLine, hasFrequencyLimit, rowMatchesTaskFilter, textMatchSourceOf } from './row-guards';
 import type { AutomationContext, PendingPrompt } from './shared/automation-adapter';
 import {
@@ -558,10 +558,8 @@ export async function runAutomations(options: RunAutomationsOptions): Promise<Au
       const combined = AbortSignal.any([signal, timeout.signal]);
 
       try {
-        const config = adapter.interpolateAtLaunch
-          ? automation.config
-          : interpolateAutomationConfig(automation.config, adapter.manifest.fields, context.templateVars);
-        const outcome = await adapter.execute(config, { ...context, runId, signal: combined, automationName: automation.name });
+        const { config, fitScript } = prepareAutomationConfig(automation.config, adapter.manifest.fields, context.templateVars);
+        const outcome = await adapter.execute(config, { ...context, fitScript, runId, signal: combined, automationName: automation.name });
         runs.finish(runId, 'succeeded', outcome.detail, attempt);
         record('succeeded', outcome.detail);
         // A message handed off for delivery whose outcome came back first.

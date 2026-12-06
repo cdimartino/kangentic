@@ -92,8 +92,18 @@ function clampEntry(entry: TranscriptEntry): TranscriptEntry {
  *  renderer needs it intact). An entry with nothing to clamp is returned as
  *  is, and one already clamped returns its earlier result. */
 export function truncateEntries(entries: TranscriptEntry[]): TranscriptEntry[] {
-  return entries.map(clampEntry);
+  return entries.map((entry) => {
+    const clamped = clampEntry(entry);
+    if (clamped.kind !== 'assistant' || clamped.replyLeadingWhitespace === undefined) return clamped;
+    const known = displayByClamped.get(clamped);
+    if (known) return known;
+    const { replyLeadingWhitespace: _indentation, ...display } = clamped;
+    displayByClamped.set(clamped, display);
+    return display;
+  });
 }
+
+const displayByClamped = new WeakMap<TranscriptEntry, TranscriptEntry>();
 
 interface CacheRecord {
   sourcePath: string;

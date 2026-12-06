@@ -225,6 +225,24 @@ describe('terminal Codex memory citations', () => {
     expect(matchFinalLine(verdict, reply).met).toBe(true);
   });
 
+  it.each([
+    'Use <branch> as the value.',
+    '| Status |\n| --- |\n| <strong>Pending |',
+  ])('routes after inline HTML in prose or a table cell: %s', (prefix) => {
+    const body = [prefix, verdict].join('\n\n');
+    const reply = [body, footer].join('\n');
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
+  it('does not close an outer disclosure from a table cell', () => {
+    const reply = ['<details>', '| Example |\n| --- |\n| </details> |', verdict, footer].join('\n\n');
+    expect(stripMemoryCitationFooter(reply)).toBe(reply);
+    expect(matchFinalLine(verdict, reply).met).toBe(false);
+    const body = ['<details>', '| Example |\n| --- |\n| </details> |', '</details>', verdict].join('\n\n');
+    expect(stripMemoryCitationFooter([body, footer].join('\n'))).toBe(body);
+  });
+
   it('removes a repeated terminal footer in one pass', () => {
     const cleaned = stripMemoryCitationFooter(`${verdict}\n${footer}\n\n${footer}`);
     expect(cleaned).toBe(verdict);

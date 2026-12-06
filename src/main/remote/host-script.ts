@@ -87,8 +87,16 @@ export function hostScriptRunner(projectPath: string | null | undefined, localFo
       env: fits,
       timeoutMs,
     });
-    const fitsScript = (candidate: string): boolean => Buffer.byteLength(candidate) < POSIX_SCRIPT_ARGUMENT_BYTES
-      && Buffer.byteLength(JSON.stringify({ t: 'request', id: 0, method: 'runCommand', params: request(candidate) })) <= MAX_FRAME_JSON_BYTES - 1024;
+    const fitsFrame = (candidate: string): boolean => (
+      Buffer.byteLength(JSON.stringify({ t: 'request', id: 0, method: 'runCommand', params: request(candidate) })) <= MAX_FRAME_JSON_BYTES - 1024
+    );
+    const fitsScript = (candidate: string): boolean => Buffer.byteLength(candidate) < POSIX_SCRIPT_ARGUMENT_BYTES && fitsFrame(candidate);
+    if (!fitsFrame(script) && fits[SCRIPT_REPLY_VARIABLE] !== undefined) {
+      const reply = fits[SCRIPT_REPLY_VARIABLE];
+      delete fits[SCRIPT_REPLY_VARIABLE];
+      if (fitsFrame(script) || !fitScript) omitted.push(SCRIPT_REPLY_VARIABLE);
+      else fits[SCRIPT_REPLY_VARIABLE] = reply;
+    }
     const result = await access.runCommand(request(fitScript && !fitsScript(script) ? fitScript(fitsScript) : script));
     return { ...result, omittedVariables: omitted };
   };
