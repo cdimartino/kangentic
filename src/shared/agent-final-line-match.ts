@@ -20,10 +20,14 @@ function previousNonblankLine(lines: readonly string[], index: number): number {
   return -1;
 }
 
+function outerTag(line: string | undefined): string | undefined {
+  // CommonMark allows up to three leading spaces on top-level HTML.
+  return line?.trimEnd().replace(/^ {1,3}/, '');
+}
+
 /** Walk backwards over the ordered sections, stopping at any reserved tag. */
 function citationFooterStart(lines: readonly string[], end: number): number | null {
-  // Flush-left outer tags distinguish the footer from examples inside Markdown lists.
-  if (lines[end]?.trimEnd() !== CITATION_CLOSE) return null;
+  if (outerTag(lines[end]) !== CITATION_CLOSE) return null;
   let index = previousNonblankLine(lines, end);
   for (const [openingTag, closingTag] of CITATION_SECTIONS_FROM_END) {
     if (lines[index]?.trim() !== closingTag) return null;
@@ -32,7 +36,7 @@ function citationFooterStart(lines: readonly string[], end: number): number | nu
     if (lines[index]?.trim() !== openingTag) return null;
     index = previousNonblankLine(lines, index);
   }
-  return lines[index]?.trimEnd() === CITATION_OPEN ? index : null;
+  return outerTag(lines[index]) === CITATION_OPEN ? index : null;
 }
 
 type MarkdownNode = {
@@ -87,10 +91,10 @@ function outerClosingTags(text: string): string {
 
 type HtmlScope = Array<string | HtmlScope>;
 
-function startsInsideLiteralBlock(reply: string, offset: number): boolean {
+function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly MarkdownNode[]): boolean {
   const root: HtmlScope = [];
   const scopes = [root];
-  const pending: Array<{ node: MarkdownNode; scope: HtmlScope }> = fromMarkdown(reply).children
+  const pending: Array<{ node: MarkdownNode; scope: HtmlScope }> = nodes
     .map((node) => ({ node, scope: root })).reverse();
   for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
     const { node, scope } = entry;
@@ -98,7 +102,6 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
     const start = position?.start.offset;
     const end = position?.end.offset;
     if (start === undefined || end === undefined || start >= offset) continue;
-    if (type === 'code' && scope === root && offset < end) return true;
     if (type === 'html') {
       const text = scope !== root && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
       scope.push(text);
@@ -145,15 +148,30 @@ export function normalizeMemoryCitationReply(reply: string): string | null {
 
   const lines = trimmed.split('\n');
   let end = lines.length - 1;
-  let footerStart = lines.length;
-  for (let start = citationFooterStart(lines, end); start !== null; start = citationFooterStart(lines, end)) {
-    footerStart = start;
+  let start = citationFooterStart(lines, end);
+  if (start === null) return null;
+
+  const nodes = fromMarkdown(trimmed).children;
+  let nodeIndex = nodes.length - 1;
+  let line = lines.length;
+  let lineOffset = trimmed.length + 1;
+  let footerOffset: number | null = null;
+  while (start !== null) {
+    while (line > start) {
+      line -= 1;
+      lineOffset -= lines[line].length + 1;
+    }
+    const offset = lineOffset + lines[start].indexOf('<');
+    while (nodeIndex >= 0 && (nodes[nodeIndex].position?.start.offset ?? Infinity) > offset) nodeIndex -= 1;
+    const node = nodes[nodeIndex];
+    // A literal example stops the suffix even when a real footer immediately follows it.
+    if (node && (node.type === 'code' || node.type === 'list' || node.type === 'blockquote')
+      && offset < (node.position?.end.offset ?? 0)) break;
+    footerOffset = offset;
     end = previousNonblankLine(lines, start);
+    start = citationFooterStart(lines, end);
   }
-  if (footerStart === lines.length) return null;
-  let offset = 0;
-  for (let index = 0; index < footerStart; index += 1) offset += lines[index].length + 1;
-  if (startsInsideLiteralBlock(trimmed, offset)) return null;
+  if (footerOffset === null || startsInsideLiteralHtml(trimmed, footerOffset, nodes)) return null;
   return lines.slice(0, end + 1).join('\n').trimEnd();
 }
 

@@ -144,14 +144,17 @@ describe('transcript.finalReply', () => {
     expect(parseTranscript).toHaveBeenCalledTimes(1);
   });
 
-  it.each([false, true])('routes a Codex reply across the display cap (display read first: %s)', async (displayFirst) => {
+  it.each([
+    [false, 0], [true, 0], [true, 1], [true, 2], [true, 3],
+  ] as const)('routes a Codex reply across the display cap (display read first: %s, indentation: %i)', async (displayFirst, indent) => {
     const verdict = 'Verdict: Reverify';
-    const answer = `${'A'.repeat(MAX_SPAN_CHARS - 200)}\n${verdict}`;
-    const text = [
-      answer, '', '<oai-mem-citation>', '<citation_entries>',
+    const answer = `Work complete. ${'A'.repeat(MAX_SPAN_CHARS - 215)}\n\n${verdict}`;
+    const footer = [
+      '<oai-mem-citation>', '<citation_entries>',
       `example.md:1-3|note=[${'synthetic note '.repeat(60)}]`,
       '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
     ].join('\n');
+    const text = `${answer}\n\n${footer.replace(/^/gm, ' '.repeat(indent))}`;
     const file = path.join(tmpDir, 'codex-rollout.jsonl');
     fs.writeFileSync(file, JSON.stringify({
       timestamp: '2026-06-12T10:00:00Z',
