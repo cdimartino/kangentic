@@ -23,7 +23,10 @@ import { buildConditionPrompt } from '../../src/main/automations/condition-check
 import { parseCodexTranscript } from '../../src/main/agent/adapters/codex/transcript-parser';
 import { readFinalReply } from '../../src/main/agent/message-trail-read';
 import { matchFinalLine } from '../../src/shared/agent-final-line-match';
-import { resolveScriptInvocation } from '../../src/main/pty/spawn/script-invocation';
+import { localScriptArgumentLimit, resolveScriptInvocation } from '../../src/main/pty/spawn/script-invocation';
+import { runHostExec } from '../../src/main/pty/host/host-exec';
+import { PtyHostExitedError } from '../../src/main/pty/host/pty-host-request-errors';
+import { execFileAsync, setOffMainExecutor } from '../../src/main/utility-process/off-main-exec';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 import { AutomationTimeoutError } from '../../src/main/automations/shared/automation-errors';
 import type { Task } from '../../src/shared/types';
@@ -50,6 +53,32 @@ function makeContext(overrides: { signal?: AbortSignal; templateVars?: Record<st
 }
 
 describe('run_script', () => {
+  it.runIf(process.platform !== 'win32')('reprobes after the PTY host exits and keeps every fitting inline verdict', async ({ skip }) => {
+    const macos = process.platform === 'darwin';
+    const fallback = (macos ? 256 : 128) * 1024;
+    const { stdout } = await execFileAsync('/usr/bin/getconf', ['ARG_MAX']);
+    if (Number(stdout.trim()) <= fallback) skip();
+
+    const interrupted = vi.fn(async () => { throw new PtyHostExitedError(); });
+    const recovered = vi.fn(runHostExec);
+    setOffMainExecutor(interrupted);
+    try {
+      expect(await localScriptArgumentLimit({})).toBe(fallback);
+      expect(interrupted).toHaveBeenCalledTimes(1);
+      setOffMainExecutor(recovered);
+      const agentReply = `${'€'.repeat(15_000)}\nVerdict: Reverify`;
+      const script = Array.from({ length: macos ? 5 : 2 }, (_unused, index) => (
+        `case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit ${index + 1};; esac`
+      )).join('\n');
+      const result = await runScriptAdapter.execute({ script }, makeContext({ templateVars: { agentReply } }));
+      expect(result.detail).toBe('exit 0');
+      expect(recovered).toHaveBeenCalledTimes(1);
+      expect(recovered.mock.calls[0][0]).toMatchObject({ kind: 'execFile', file: '/usr/bin/getconf', args: ['ARG_MAX'] });
+    } finally {
+      setOffMainExecutor(null);
+    }
+  });
+
   const oversizedLaunches = [
     ['Linux environment', 'linux', '/bin/sh', '€', 'test -n "$KANGENTIC_AGENT_REPLY" && case "$KANGENTIC_AGENT_REPLY" in *oai-mem-citation*) exit 3;; esac'],
     ['Linux inline', 'linux', '/bin/sh', '€', 'case "{{agentReply}}" in "Review summary: €"*oai-mem-citation*) exit 3;; "Review summary: €"*) exit 0;; *) exit 4;; esac'],
