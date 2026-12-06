@@ -156,6 +156,13 @@ describe('terminal Codex memory citations', () => {
     expect(finalMatchLine(`${verdict}\n\n${spacedFooter}`)).toBe(verdict);
   });
 
+  it.each([1, 2, 3])('removes a top-level footer indented by %i spaces', (indent) => {
+    const body = `Work complete.\n\n${verdict}`;
+    const reply = `${body}\n\n${footer.replace(/^/gm, ' '.repeat(indent))}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    expect(matchFinalLine(verdict, reply).met).toBe(true);
+  });
+
   it('removes a footer after a closed code fence and the real verdict', () => {
     expect(finalMatchLine(`~~~xml\nExample\n~~~~\n${verdict}\n${footer}`)).toBe(verdict);
   });
@@ -211,6 +218,11 @@ describe('terminal Codex memory citations', () => {
     expect(stripMemoryCitationFooter(cleaned)).toBe(cleaned);
   });
 
+  it('removes a real footer after retaining an adjacent list example', () => {
+    const body = `- Example\n\n${footer.replace(/^/gm, '  ')}`;
+    expect(stripMemoryCitationFooter(`${body}\n\n${footer}`)).toBe(body);
+  });
+
   it.each([
     ['missing outer close', footer.replace('\n</oai-mem-citation>', '')],
     ['mismatched section', footer.replace('</citation_entries>', '</rollout_ids>')],
@@ -220,6 +232,7 @@ describe('terminal Codex memory citations', () => {
     ['backtick-fenced example through EOF', `\`\`\`xml\n${verdict}\n${footer}`],
     ['tilde-fenced example through EOF after a shorter marker', `~~~~xml\n~~~\n${verdict}\n${footer}`],
     ['list-fenced example through EOF', `- \`\`\`xml\n  ${verdict}\n${footer.replace(/^/gm, '  ')}`],
+    ['unfenced example in a list item', `- Example\n\n${footer.replace(/^/gm, '  ')}`],
     ['top-level fenced example after a closed list fence', `- \`\`\`xml\n  Example\n  \`\`\`\n\n\`\`\`\n${verdict}\n${footer}`],
     ['fenced example after a thematic break', `- - -\n  \`\`\`\n${verdict}\n${footer}`],
     ['example inside an open disclosure', `<details>\n${verdict}\n${footer}`],
