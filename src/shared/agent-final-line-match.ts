@@ -164,9 +164,10 @@ export function normalizeMemoryCitationReply(reply: string): string | null {
     const offset = lineOffset + lines[start].indexOf('<');
     while (nodeIndex >= 0 && (nodes[nodeIndex].position?.start.offset ?? Infinity) > offset) nodeIndex -= 1;
     const node = nodes[nodeIndex];
-    // A literal example stops the suffix even when a real footer immediately follows it.
-    if (node && (node.type === 'code' || node.type === 'list' || node.type === 'blockquote')
-      && offset < (node.position?.end.offset ?? 0)) break;
+    const nodeEnd = node?.position?.end;
+    if (node?.type === 'code' && nodeEnd && offset < nodeEnd.offset) break;
+    // A list or quote can pick up the opener as a lazy continuation. Require the closing line too.
+    if ((node?.type === 'list' || node?.type === 'blockquote') && nodeEnd && nodeEnd.line > end) break;
     footerOffset = offset;
     end = previousNonblankLine(lines, start);
     start = citationFooterStart(lines, end);

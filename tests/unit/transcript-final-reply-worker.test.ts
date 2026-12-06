@@ -144,17 +144,27 @@ describe('transcript.finalReply', () => {
     expect(parseTranscript).toHaveBeenCalledTimes(1);
   });
 
+  const verdict = 'Verdict: Reverify';
+  const longAnswer = `Work complete. ${'A'.repeat(MAX_SPAN_CHARS - 215)}\n\n${verdict}`;
   it.each([
-    [false, 0], [true, 0], [true, 1], [true, 2], [true, 3],
-  ] as const)('routes a Codex reply across the display cap (display read first: %s, indentation: %i)', async (displayFirst, indent) => {
-    const verdict = 'Verdict: Reverify';
-    const answer = `Work complete. ${'A'.repeat(MAX_SPAN_CHARS - 215)}\n\n${verdict}`;
+    { name: 'cold cache across the display cap', displayFirst: false, answer: longAnswer, separation: '\n\n', indent: 0 },
+    ...[0, 1, 2, 3].map((indent) => ({
+      name: `display-warmed footer indented by ${indent} spaces`, displayFirst: true, answer: longAnswer, separation: '\n\n', indent,
+    })),
+    ...[
+      ['a list', `- Work complete.\n${verdict}`],
+      ['a blockquote', `> Work complete.\n${verdict}`],
+      ['a verdict bullet', `- ${verdict}`],
+    ].map(([shape, answer]) => ({
+      name: `display-warmed flush-left footer after ${shape}`, displayFirst: true, answer, separation: '\n', indent: 0,
+    })),
+  ])('routes a Codex reply with $name', async ({ displayFirst, answer, separation, indent }) => {
     const footer = [
       '<oai-mem-citation>', '<citation_entries>',
       `example.md:1-3|note=[${'synthetic note '.repeat(60)}]`,
       '</citation_entries>', '<rollout_ids>', '</rollout_ids>', '</oai-mem-citation>',
     ].join('\n');
-    const text = `${answer}\n\n${footer.replace(/^/gm, ' '.repeat(indent))}`;
+    const text = `${answer}${separation}${footer.replace(/^/gm, ' '.repeat(indent))}`;
     const file = path.join(tmpDir, 'codex-rollout.jsonl');
     fs.writeFileSync(file, JSON.stringify({
       timestamp: '2026-06-12T10:00:00Z',
@@ -181,9 +191,12 @@ describe('transcript.finalReply', () => {
       expect(matchFinalLine(verdict, reply).met).toBe(true);
     }
     expect(parseTranscript).toHaveBeenCalledTimes(1);
+    const displayText = text.length > MAX_SPAN_CHARS
+      ? `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]`
+      : text;
     expect(display.entries[0]).toMatchObject({
       kind: 'assistant',
-      blocks: [{ type: 'text', text: `${text.slice(0, MAX_SPAN_CHARS)}\n[truncated ${text.length - MAX_SPAN_CHARS} chars]` }],
+      blocks: [{ type: 'text', text: displayText }],
     });
   });
 
