@@ -162,17 +162,6 @@ test.describe('Agent suspend/resume pipeline', () => {
   for (const caseSpec of CASES) {
     test(`${caseSpec.agent}: moving Planning -> Done -> unarchive resumes with same session ID`, async () => {
       await setProjectDefaultAgent(page, caseSpec.agent);
-      if (caseSpec.agent === 'hermes') {
-        await page.evaluate(async () => {
-          const overrides = await window.electronAPI.config.getProjectOverrides();
-          await window.electronAPI.config.setProjectOverrides({
-            ...overrides, agent: { ...overrides?.agent, permissionMode: 'default' },
-          });
-          const planning = (await window.electronAPI.swimlanes.list()).find((lane) => lane.name === 'Planning');
-          if (!planning) throw new Error('Planning column is missing');
-          await window.electronAPI.swimlanes.update({ id: planning.id, permission_mode: 'default' });
-        });
-      }
 
       const taskTitle = `${caseSpec.agent} Resume ${runId}`;
       await createTask(page, taskTitle, `Suspend/resume parity for ${caseSpec.agent}`);
@@ -268,7 +257,6 @@ test.describe('Agent suspend/resume pipeline', () => {
       const overrides = await window.electronAPI.config.getProjectOverrides();
       await window.electronAPI.config.setProjectOverrides({
         ...overrides,
-        agent: { ...overrides?.agent, permissionMode: 'default' },
         git: { ...overrides?.git, worktreesEnabled: true },
       });
       await window.electronAPI.automations.replaceForColumn(executing.id, [{
@@ -373,10 +361,6 @@ test.describe('Agent suspend/resume pipeline', () => {
     const projectId = await page.evaluate(async () => {
       const project = await window.electronAPI.projects.getCurrent();
       if (!project) throw new Error('The default board did not open');
-      const overrides = await window.electronAPI.config.getProjectOverrides();
-      await window.electronAPI.config.setProjectOverrides({
-        ...overrides, agent: { ...overrides?.agent, permissionMode: 'default' },
-      });
       return project.id;
     });
     const { session: { id: sessionId } } = await page.evaluate((id) => window.electronAPI.sessions.spawnTransient({ projectId: id }), projectId);

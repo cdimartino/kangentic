@@ -16,17 +16,16 @@ Hermes Agent in Kangentic's agent picker. Kangentic launches the classic termina
 
 The Model field accepts a provider's model ID and passes it as `-m` on a fresh start. Kangentic reads
 available reasoning effort levels from the installed CLI's `chat --help`. Default uses the profile's
-approval settings. Bypass passes Hermes's `--yolo` flag for a fresh session. Hermes has no
-Kangentic plan-mode control.
+approval settings. Bypass passes Hermes's `--yolo` flag for a fresh session. All other Kangentic
+modes, including Plan, use Hermes Default.
 
 A resume uses the full ID that Hermes reported in a signed OSC 7577 sequence. The short ID in the
 banner is for display. Hermes Agent v0.23.6 reported a canonical `local-` ID followed by 64 hex
 digits. Hermes keeps the original launch policy on resume, so Kangentic omits the model, effort and
 permission flags. Kangentic checks the signed profile, stored conversation, worktree and saved
-permission mode before resuming. If the requested mode differs or the saved mode cannot be
-verified, Kangentic stops before launching Hermes. The saved conversation stays available.
-Restore its original mode to resume, or start a new conversation to use the requested mode.
-Configure columns that resume Hermes with Default or Bypass Permissions.
+bypass setting before resuming. If the requested bypass setting differs or the saved setting
+cannot be verified, Kangentic stops before launching Hermes. The saved conversation stays
+available. Restore its original setting to resume, or start a new conversation to change it.
 
 ## Activity and history
 
