@@ -46,6 +46,29 @@ type MarkdownNode = {
   value?: string;
 };
 
+function isIndentedListContinuation(
+  list: MarkdownNode, lines: readonly string[], openingLine: number, openingIndent: number,
+): boolean {
+  const itemStart = list.children?.findLast((item) => (item.position?.start.line ?? Infinity) <= openingLine + 1)
+    ?.position?.start;
+  if (!itemStart) return false;
+  const itemText = lines[itemStart.line - 1].slice(itemStart.column - 1);
+  const marker = /^(?:[-+*]|\d{1,9}[.)])/.exec(itemText)?.[0];
+  if (!marker) return false;
+  const markerEnd = itemStart.column - 1 + marker.length;
+  const afterMarker = itemText.slice(marker.length).replace(/\r$/, '');
+  const whitespace = /^[ \t]*/.exec(afterMarker)?.[0] ?? '';
+  let contentColumn = markerEnd;
+  for (const character of whitespace) {
+    contentColumn += character === '\t' ? 4 - contentColumn % 4 : 1;
+    if (contentColumn - markerEnd > 4) break;
+  }
+  // CommonMark uses one column of padding for empty items and indented code after a marker.
+  const padding = whitespace.length === afterMarker.length || contentColumn - markerEnd > 4
+    ? 1 : contentColumn - markerEnd;
+  return openingIndent >= markerEnd + padding;
+}
+
 const HTML_VOID_TAGS = new Set([
   'area', 'base', 'basefont', 'bgsound', 'br', 'col', 'embed', 'frame', 'hr',
   'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr',
@@ -166,8 +189,12 @@ export function normalizeMemoryCitationReply(reply: string): string | null {
     const node = nodes[nodeIndex];
     const nodeEnd = node?.position?.end;
     if (node?.type === 'code' && offset < (nodeEnd?.offset ?? 0)) break;
-    // A list or quote can pick up the opener as a lazy continuation. Require the closing line too.
-    if ((node?.type === 'list' || node?.type === 'blockquote') && nodeEnd && nodeEnd.line > end) break;
+    // An under-indented opener can be a lazy continuation of a list or quote.
+    if ((node?.type === 'list' || node?.type === 'blockquote') && nodeEnd) {
+      if (nodeEnd.line > end) break;
+      if (node.type === 'list' && (nodeEnd.offset ?? 0) > offset
+        && isIndentedListContinuation(node, lines, start, offset - lineOffset)) break;
+    }
     footerOffset = offset;
     end = previousNonblankLine(lines, start);
     start = citationFooterStart(lines, end);
