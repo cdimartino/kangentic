@@ -156,6 +156,8 @@ export interface PendingPrompt {
 export interface AutomationAdapter {
   readonly id: AutomationType;
   readonly manifest: AutomationManifestEntry;
+  /** Run script needs the launch target before it can size inline replies. */
+  readonly interpolateAtLaunch?: true;
   /**
    * The one-line sentence shown on the automation's row. Must never throw, on
    * any config including `{}`, because a half-built draft renders through it.

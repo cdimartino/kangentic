@@ -14,7 +14,6 @@ import { resetForTests } from '../../src/main/agent/transcript-cache';
 import { finalMatchLine, matchFinalLine } from '../../src/shared/agent-final-line-match';
 import { buildConditionPrompt } from '../../src/main/automations/condition-check/condition-prompt';
 import { runScriptAdapter } from '../../src/main/automations/adapters/run-script';
-import { interpolateAutomationConfig } from '../../src/main/automations/interpolate-config';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 import { runHostCommand } from '../../src/main/remote/helper/host-command';
 import { setRemoteProjectLookup } from '../../src/main/remote/host-paths';
@@ -150,17 +149,13 @@ describe('a script on a remote project', () => {
       expect(Buffer.from(environmentReply ?? '').toString('utf8')).toBe(environmentReply);
       if (complete) {
         const variables = { agentReply: reply?.text ?? '' };
-        const config = interpolateAutomationConfig(
-          { script: 'test -n "{{agentReply}}" && test -n "{{agentReply}}"' },
-          runScriptAdapter.manifest.fields,
-          variables,
-        );
+        const config = { script: 'test -n "{{agentReply}}" && test -n "{{agentReply}}"' };
         const run = vi.fn(async (_request: HostCommandRequest) => ({ code: 0, stdout: '', stderr: '', timedOut: false }));
         setHostAccessLookup(() => access(run));
         await runScriptAdapter.execute(config, contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, variables));
         const script = run.mock.calls[0][0].args?.[3] ?? '';
         expect(Buffer.byteLength(script)).toBeLessThan(128 * 1024);
-        expect(script).toMatch(/^test -n "Review summary: €+" && test -n "Review summary: €+"$/);
+        expect(script).toMatch(/^test -n "Review summary: €+[^"]*" && test -n "Review summary: €+[^"]*"$/);
 
         const prompt = buildConditionPrompt({
           task: { title: 'Review', description: '', labels: [], prUrl: null, prState: null, prMergeReadiness: null },
@@ -179,13 +174,17 @@ describe('a script on a remote project', () => {
     }
   });
 
-  it.each([21_000, 37_000])('keeps the complete final record after a %i-character partial record on SSH', async (repeat) => {
+  it.each([
+    [21_000, '</oai-mem-citation>'],
+    [37_000, '</oai-mem-citation>'],
+    [37_000, '```text\n<oai-mem-citation>\n<citation_entries>\nexample.md:1|note=[synthetic citation]\n</citation_entries>\n<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>'],
+  ])('keeps the final record after a %i-character partial answer ending in %j on SSH', async (repeat, ending) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cached-remote-adjacent-replies-'));
     try {
       const verdict = 'Verdict: Reverify';
       const finalAnswer = `The decisive answer is ready.\n${verdict}`;
       const records = [
-        { phase: 'partial_answer', text: `${'A'.repeat(repeat)}\n</oai-mem-citation>` },
+        { phase: 'partial_answer', text: `${'A'.repeat(repeat)}\n${ending}` },
         { phase: 'final_answer', text: finalAnswer },
       ];
       const file = path.join(directory, 'rollout.jsonl');
@@ -301,6 +300,23 @@ describe.runIf(hasPosixShell)('on a real shell', () => {
 
   it('passes the script\'s exit code back', async () => {
     await expect(runScriptAdapter.execute({ script: 'exit 7', timeoutMinutes: 1 }, contextWith(hostScriptRunner(SHELL, STAND_IN)))).rejects.toThrow('code 7');
+  });
+
+  it('keeps both inline verdict suffixes when the full invocation fits SSH', async () => {
+    const agentReply = `${'€'.repeat(12_000)}\nVerdict: Reverify`;
+    const result = await runScriptAdapter.execute(
+      { script: 'case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit 1;; esac\ncase "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit 2;; esac' },
+      contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, { agentReply }),
+    );
+    expect(result.detail).toBe('exit 0 on the host');
+  });
+
+  it('starts the SSH wrapper when the full inline reply exceeds the argument limit', async () => {
+    const result = await runScriptAdapter.execute(
+      { script: 'test -n "{{agentReply}}" && test -n "{{agentReply}}"' },
+      contextWith(hostScriptRunner(SHELL, STAND_IN), undefined, { agentReply: '€'.repeat(46_000) }),
+    );
+    expect(result.detail).toBe('exit 0 on the host');
   });
 
   it('survives a script that prints more than a reply holds', async () => {

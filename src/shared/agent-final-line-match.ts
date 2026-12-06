@@ -138,12 +138,6 @@ export function hasMemoryCitationTail(reply: string): boolean {
   return reply.trimEnd().endsWith(CITATION_CLOSE);
 }
 
-export function hasCompleteMemoryCitationTail(reply: string): boolean {
-  if (!hasMemoryCitationTail(reply)) return false;
-  const lines = reply.trimEnd().split('\n');
-  return citationFooterStart(lines, lines.length - 1) !== null;
-}
-
 /** Return the reply with its terminal citation removed, or null if nothing was removed. */
 export function normalizeMemoryCitationReply(reply: string): string | null {
   if (!hasMemoryCitationTail(reply)) return null;

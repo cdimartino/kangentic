@@ -113,6 +113,9 @@ jobs:
           node-version: 24
       - name: Install dependencies (npm ci)
         run: npm ci
+      - name: Check Run script with a native PowerShell child
+        if: runner.os == 'Windows'
+        run: npx vitest run tests/unit/run-script-adapter.test.ts -t "Windows PowerShell inline"
       # The App Nap activity passes its options as a bare number (koffi reads no
       # header); this compiles against the SDK's NSProcessInfo.h and fails when
       # the number differs.

@@ -555,7 +555,9 @@ export async function runAutomations(options: RunAutomationsOptions): Promise<Au
       const combined = AbortSignal.any([signal, timeout.signal]);
 
       try {
-        const config = interpolateAutomationConfig(automation.config, adapter.manifest.fields, context.templateVars);
+        const config = adapter.interpolateAtLaunch
+          ? automation.config
+          : interpolateAutomationConfig(automation.config, adapter.manifest.fields, context.templateVars);
         const outcome = await adapter.execute(config, { ...context, runId, signal: combined, automationName: automation.name });
         runs.finish(runId, 'succeeded', outcome.detail, attempt);
         record('succeeded', outcome.detail);
