@@ -79,7 +79,8 @@ describe('Hermes transcript reader', () => {
     session(rootId, { compressed: true });
     session(tipId, { parent: rootId });
     database.prepare('UPDATE sessions SET cwd = ?, chat_id = ? WHERE id = ?').run(directory, rootId, tipId);
-    const confirm = (mode: 'default' | 'bypassPermissions') => readHermesResumeTarget(databasePath, rootId, directory, mode);
+    const confirm = (mode: Parameters<typeof readHermesResumeTarget>[3]) => readHermesResumeTarget(databasePath, rootId, directory, mode);
+    const nonBypassModes = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'] as const;
     const savePolicy = (launch: unknown, toggle: boolean | null, target = tipId) => {
       database.prepare('INSERT OR REPLACE INTO state_meta VALUES (?, ?)').run('gateway.local_policy.v1:' + rootId, JSON.stringify({
         session_id: rootId, route: 'test-route', entry: { session_id: target },
@@ -91,11 +92,11 @@ describe('Hermes transcript reader', () => {
     };
     expect(confirm('default')).toBe('unverified');
     savePolicy(undefined, null);
-    expect(confirm('default')).toBe('confirmed');
+    expect(nonBypassModes.map(confirm)).toEqual(nonBypassModes.map(() => 'confirmed'));
     expect(confirm('bypassPermissions')).toBe('permission-mismatch');
     savePolicy(true, null);
     expect(confirm('bypassPermissions')).toBe('confirmed');
-    expect(confirm('default')).toBe('permission-mismatch');
+    expect(nonBypassModes.map(confirm)).toEqual(nonBypassModes.map(() => 'permission-mismatch'));
     savePolicy(true, false);
     expect(confirm('default')).toBe('confirmed');
     savePolicy(false, true);

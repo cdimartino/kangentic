@@ -8417,6 +8417,8 @@ export interface AdapterRuntimeStrategy {
    * buffers can survive across PTY chunk boundaries.
    */
   readonly streamOutput?: {
+    /** True when the parser reports the agent's own conversation ID. */
+    readonly capturesSessionId?: boolean;
     /** Build a fresh parser bound to a single session. */
     createParser(environment?: Readonly<Record<string, string>>): StreamOutputParser;
   };
