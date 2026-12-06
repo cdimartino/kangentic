@@ -111,15 +111,24 @@ export function finalAgentReply(entries: ReadonlyArray<TranscriptEntry>): AgentR
   // A recorded phase, including 'unphased', marks a complete assistant record.
   const answerStart = Math.max(0, parts.findLastIndex((part) => part.phase !== undefined));
   const answer = parts.slice(answerStart).map((part) => part.source).join('\n\n');
-  const cleanedAnswer = normalizeMemoryCitationReply(answer);
+  let cleanedAnswer = normalizeMemoryCitationReply(answer);
   let text: string;
   if (cleanedAnswer !== null) {
-    const stableParts = parts.slice(0, answerStart)
+    let cleanedStart = answerStart;
+    // A footer-only record can repeat the footer of the preceding answer.
+    while (cleanedAnswer === '' && cleanedStart > lastCommentary + 1) {
+      const previous = normalizeMemoryCitationReply(parts[cleanedStart - 1].source);
+      if (previous === null) break;
+      cleanedAnswer = previous;
+      cleanedStart -= 1;
+    }
+    const stableParts = parts.slice(0, cleanedStart)
       .filter((part, index) => part.phase === 'partial_answer' || (index > lastCommentary && part.phase !== 'commentary'));
     text = [...stableParts.map((part) => part.source), cleanedAnswer].filter(Boolean).join('\n\n');
   } else if (hasMemoryCitationTail(answer)) {
     // Keep the source indentation so replay cannot turn an example into a footer.
-    text = parts.map((part) => part.source).join('\n\n').trimEnd();
+    const earlier = parts.slice(0, answerStart).map((part) => part.text).join('\n\n').trimStart();
+    text = [earlier, answer].filter(Boolean).join('\n\n').trimEnd();
   } else {
     text = parts.map((part) => part.text).join('\n\n').trim();
   }
