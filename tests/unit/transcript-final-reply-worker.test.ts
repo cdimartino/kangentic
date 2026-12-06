@@ -161,6 +161,8 @@ describe('transcript.finalReply', () => {
     })),
     ...[
       ['an inline placeholder', 'Use <branch> as the value.'],
+      ['a hyphenated placeholder', 'Run the command with <task-id> as its argument.'],
+      ['a heading placeholder', '## Settings for <branch>'],
       ['an open tag in a status table', '| Status |\n| --- |\n| <strong>Pending |'],
     ].map(([shape, prefix]) => ({
       name: 'a display-warmed footer after ' + shape, displayFirst: true,
@@ -171,15 +173,19 @@ describe('transcript.finalReply', () => {
       answer: ['<details>', '| Example |\n| --- |\n| </details> |', verdict].join('\n\n'),
       separation: '\n\n', indent: 0, preserveFooter: true,
     },
-    {
-      name: 'a display-warmed custom element with a nested pair inside a list', displayFirst: true,
+    ...[
+      ['review-example', '<review-example mode="inline">nested sample</review-example>'],
+      ['review-example', '<review-example>nested sample</review-example>'],
+      ['example', '<example>nested sample</example>'],
+    ].map(([tag, nested]) => ({
+      name: `a display-warmed ${tag} element with a nested pair inside a list`, displayFirst: true,
       answer: [
-        '<review-example mode="routing">',
-        '- <review-example mode="inline">nested sample</review-example>',
+        `<${tag} mode="routing">`,
+        `- ${nested}`,
         verdict,
       ].join('\n\n'),
       separation: '\n\n', indent: 0, preserveFooter: true,
-    },
+    })),
     {
       name: 'reply-only indentation absent from the display payload', displayFirst: true,
       answer: verdict, separation: '\n\n', indent: 0, leading: ' '.repeat(1_000_000),

@@ -114,7 +114,37 @@ function outerClosingTags(text: string): string {
   return closers.join('');
 }
 
-type HtmlScope = Array<string | HtmlScope>;
+type InlinePlaceholder = { text: string };
+type HtmlScope = Array<string | HtmlScope | InlinePlaceholder>;
+
+function pairedInlineTags(scope: HtmlScope): Set<InlinePlaceholder> {
+  const paired = new Set<InlinePlaceholder>();
+  if (!scope.some((part) => typeof part === 'object' && !Array.isArray(part))) return paired;
+
+  const candidates = new Map<number, InlinePlaceholder>();
+  let offset = 0;
+  const directHtml = scope.map((part) => {
+    // A child scope's projected closes cannot pair an inline opener here.
+    const text = typeof part === 'string' ? part : Array.isArray(part) ? '<div></div>' : part.text;
+    if (typeof part === 'object' && !Array.isArray(part)) candidates.set(offset, part);
+    offset += text.length + 1;
+    return text;
+  }).join('\n');
+  const parser = CitationHtmlParser.getFragmentParser<DefaultTreeAdapterMap>(null, {
+    sourceCodeLocationInfo: true,
+    treeAdapter: {
+      ...defaultTreeAdapter,
+      onItemPop(node) {
+        const location = node.sourceCodeLocation;
+        if (!location?.endTag) return;
+        const candidate = candidates.get(location.startOffset);
+        if (candidate) paired.add(candidate);
+      },
+    },
+  });
+  parser.tokenizer.write(directHtml, true);
+  return paired;
+}
 
 function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly MarkdownNode[]): boolean {
   const root: HtmlScope = [];
@@ -129,9 +159,8 @@ function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly 
     if (start === undefined || end === undefined || start >= offset) continue;
     if (type === 'html') {
       const text = scope !== root && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
-      // A bare prose placeholder has no attributes or custom-element hyphen.
-      const placeholder = inline ? /^<([a-z][\w]*)\s*>$/i.exec(text)?.[1] : undefined;
-      if (!placeholder || html.getTagID(placeholder.toLowerCase()) !== html.TAG_ID.UNKNOWN) scope.push(text);
+      const bareTag = inline ? /^<([a-z][\w-]*)\s*>$/i.exec(text)?.[1] : undefined;
+      scope.push(bareTag && html.getTagID(bareTag.toLowerCase()) === html.TAG_ID.UNKNOWN ? { text } : text);
     } else if (type === 'table') {
       // The renderer treats a Markdown table as its own HTML scope.
       scope.push('<table></table>');
@@ -148,7 +177,7 @@ function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly 
         scopes.push(childScope);
       }
       for (let index = children.length - 1; index >= 0; index -= 1) {
-        pending.push({ node: children[index], scope: childScope, inline: inline || type === 'paragraph' });
+        pending.push({ node: children[index], scope: childScope, inline: inline || type === 'paragraph' || type === 'heading' });
       }
     }
   }
@@ -157,7 +186,12 @@ function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly 
   // Only explicit, locally unmatched closes can affect HTML outside a Markdown container.
   const projected = new Map<HtmlScope, string>();
   for (const scope of scopes.reverse()) {
-    const text = scope.map((part) => typeof part === 'string' ? part : projected.get(part) ?? '').join('\n');
+    const paired = pairedInlineTags(scope);
+    const text = scope.map((part) => {
+      if (typeof part === 'string') return part;
+      if (Array.isArray(part)) return projected.get(part) ?? '';
+      return paired.has(part) ? part.text : '';
+    }).join('\n');
     // List items and quotes are block content, which implicitly ends an outer paragraph.
     projected.set(scope, scope === root ? text : '<div></div>' + outerClosingTags(text));
   }

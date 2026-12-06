@@ -227,6 +227,8 @@ describe('terminal Codex memory citations', () => {
 
   it.each([
     'Use <branch> as the value.',
+    'Run the command with <task-id> as its argument.',
+    '## Settings for <branch>',
     '| Status |\n| --- |\n| <strong>Pending |',
   ])('routes after inline HTML in prose or a table cell: %s', (prefix) => {
     const body = [prefix, verdict].join('\n\n');
@@ -243,10 +245,14 @@ describe('terminal Codex memory citations', () => {
     expect(stripMemoryCitationFooter([body, footer].join('\n'))).toBe(body);
   });
 
-  it('does not close an outer custom element from a nested pair in a list', () => {
+  it.each([
+    ['review-example', '<review-example mode="inline">nested sample</review-example>'],
+    ['review-example', '<review-example>nested sample</review-example>'],
+    ['example', '<example>nested sample</example>'],
+  ])('does not close an outer %s element from a nested pair in a list', (tag, nested) => {
     const reply = [
-      '<review-example mode="routing">',
-      '- <review-example mode="inline">nested sample</review-example>',
+      `<${tag} mode="routing">`,
+      `- ${nested}`,
       verdict,
       footer,
     ].join('\n\n');
