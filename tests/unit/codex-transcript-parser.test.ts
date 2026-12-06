@@ -258,6 +258,7 @@ describe('parseCodexTranscript', () => {
     ['a paragraph with an inline disclosure close', '<details>\n<summary>Review context</summary>\n\nThe head changed.</details>'],
     ['a list item with an inline disclosure close', '<details>\n\n- Review complete.</details>'],
     ['an inline JSX example', 'Use the <StatusBadge /> component.'],
+    ['multiple self-closing JSX controls', 'Use <textarea /> for notes and <select /> for a choice.'],
     ['a capitalized JSX name that is also an HTML tag', 'Use the <Button /> component.'],
     ['a standalone JSX tag on the preceding line', '<StatusBadge />', '\n'],
     ['a standalone intrinsic JSX tag on the preceding line', '<div />', '\n'],
@@ -265,6 +266,8 @@ describe('parseCodexTranscript', () => {
     ['a list HTML block that closes an outer disclosure', '<details>\n\n- <div>\n  </details>'],
     ['an unclosed comment in a block quote', '<details>Reviewed.</details>\n\n> <!-- draft comment'],
     ['an unclosed raw-text element in a list item', '<details>Reviewed.</details>\n\n- <textarea>'],
+    ['an unclosed select in a block quote', '<details>Reviewed.</details>\n\n> <select>'],
+    ['an unclosed template in a list item', '<details>Reviewed.</details>\n\n- <template>'],
   ])('forwards the real verdict without the footer after %s', async (_shape, prefix, separator = '\n\n') => {
     const verdict = 'Verdict: Reverify';
     const body = `${prefix}${separator}${verdict}`;

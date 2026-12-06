@@ -1,5 +1,5 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { parseFragment } from 'parse5';
+import { Parser, type DefaultTreeAdapterMap, type ParserErrorHandler, type Token } from 'parse5';
 import { normalizeForMatch, shownFinalLine, TEXT_MATCH_NO_REPLY_REASON, textMatchMatches, type FinalLineMatch } from './final-line-match';
 
 // Reply parsing stays outside the renderer's static graph, unlike pattern editing.
@@ -42,28 +42,42 @@ type MarkdownNode = {
   value?: string;
 };
 
-const HTML_RAW_TEXT_TAGS = new Set([
-  'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'style', 'textarea', 'title', 'xmp',
-]);
+class CitationHtmlParser extends Parser<DefaultTreeAdapterMap> {
+  override onStartTag(token: Token.TagToken): void {
+    // A JSX tag can self-close before HTML would enter a raw-text or select state.
+    if (!token.selfClosing) super.onStartTag(token);
+  }
+}
+
+function citationHtmlParser(onParseError?: ParserErrorHandler) {
+  return CitationHtmlParser.getFragmentParser<DefaultTreeAdapterMap>(null, { sourceCodeLocationInfo: true, onParseError });
+}
 
 function boundContainerHtml(text: string): string {
   let openComment = false;
-  const fragment = parseFragment(text, {
-    sourceCodeLocationInfo: true,
-    onParseError(error) {
-      if (error.code === 'eof-in-comment') openComment = true;
-    },
-  });
-  const nodes = [...fragment.childNodes];
-  for (let node = nodes.pop(); node !== undefined; node = nodes.pop()) {
-    if (!('tagName' in node)) continue;
-    const location = node.sourceCodeLocation;
-    if (HTML_RAW_TEXT_TAGS.has(node.tagName) && location?.startTag && !location.endTag) {
-      return text.slice(0, location.startTag.startOffset);
+  const parser = citationHtmlParser((error) => { if (error.code === 'eof-in-comment') openComment = true; });
+  const onEof = parser.onEof.bind(parser);
+  const closingTags: string[] = [];
+  let captured = false;
+  let end = text.length;
+  parser.onEof = (token) => {
+    // Template EOF processing can call onEof again after popping the template.
+    if (!captured) {
+      captured = true;
+      const stack = parser.openElements;
+      for (let index = stack.stackTop; index >= 0; index = stack.slotBelow(index)) {
+        const node = stack.items[index];
+        if (!('tagName' in node)) continue;
+        const startTag = node.sourceCodeLocation?.startTag;
+        if (!startTag) continue;
+        if (node.tagName === 'plaintext') end = startTag.startOffset;
+        else closingTags.push(`</${node.tagName}>`);
+      }
     }
-    for (const child of node.childNodes) nodes.push(child);
-  }
-  return openComment ? text + '\n-->' : text;
+    onEof(token);
+  };
+  parser.tokenizer.write(text, true);
+  return text.slice(0, end) + (openComment ? '\n-->' : '') + closingTags.join('');
 }
 
 function startsInsideLiteralBlock(reply: string, offset: number): boolean {
@@ -92,7 +106,7 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
   }
   if (!htmlBeforeFooter.some(({ container }) => !container)) return false;
 
-  // A container's unclosed comment or raw-text element ends at its Markdown boundary.
+  // Unclosed HTML in a container ends at its Markdown boundary.
   const sections = htmlBeforeFooter.map(({ fragments, container }) => {
     const text = fragments.join('\n');
     return { text: container ? boundContainerHtml(text) : text, container };
@@ -105,22 +119,9 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
     start += text.length + 1;
   }
 
-  const input = prefix + CITATION_OPEN + CITATION_CLOSE;
-  const masked: string[] = [];
-  let copied = 0;
-  let fragment = parseFragment(input, {
-    sourceCodeLocationInfo: true,
-    onParseError(error) {
-      if (error.code !== 'non-void-html-element-start-tag-with-trailing-solidus') return;
-      // JSX also self-closes tags with names shared by HTML elements.
-      masked.push(input.slice(copied, error.startOffset), ' '.repeat(error.endOffset - error.startOffset));
-      copied = error.endOffset;
-    },
-  });
-  if (masked.length > 0) {
-    masked.push(input.slice(copied));
-    fragment = parseFragment(masked.join(''), { sourceCodeLocationInfo: true });
-  }
+  const parser = citationHtmlParser();
+  parser.tokenizer.write(prefix + CITATION_OPEN + CITATION_CLOSE, true);
+  const fragment = parser.getFragment();
 
   // Keep nested pairs so an inner closing tag cannot close the outer disclosure.
   const nodes = [...fragment.childNodes];
