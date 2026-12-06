@@ -52,7 +52,10 @@ export class HermesAdapter implements AgentAdapter {
   readonly runtime: AdapterRuntimeStrategy = {
     reportsTurnEnd: true,
     activity: ActivityDetection.hooksAndPty(),
-    streamOutput: { createParser: (environment) => new HermesProgramStatusParser(environment?.OSC7577_TOKEN) },
+    streamOutput: {
+      capturesSessionId: true,
+      createParser: (environment) => new HermesProgramStatusParser(environment?.OSC7577_TOKEN),
+    },
     confirmTurnEnd: (sessionId, turnStartedAt) => {
       const conversation = recordedConversation(sessionId);
       return !!conversation && readHermesCompletedTurn(conversation.dbPath, conversation.id, turnStartedAt);

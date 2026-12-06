@@ -115,7 +115,6 @@ export function readHermesLineage(database: DatabaseType.Database, sessionId: st
 export function readHermesResumeTarget(
   dbPath: string, sessionId: string, cwd: string, mode: PermissionMode,
 ): ResumeTargetConfirmation {
-  if (mode !== 'default' && mode !== 'bypassPermissions') return 'permission-mismatch';
   return withHermesDatabase<ResumeTargetConfirmation>(dbPath, 'unverified', (database) => {
     const tip = readHermesLineage(database, sessionId).at(-1);
     if (!tip?.cwd || !path.isAbsolute(tip.cwd)
