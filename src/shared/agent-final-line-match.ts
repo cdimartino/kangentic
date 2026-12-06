@@ -1,5 +1,5 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { parseFragment } from 'parse5';
+import { html, parseFragment } from 'parse5';
 import { normalizeForMatch, shownFinalLine, TEXT_MATCH_NO_REPLY_REASON, textMatchMatches, type FinalLineMatch } from './final-line-match';
 
 // Reply parsing stays outside the renderer's static graph, unlike pattern editing.
@@ -39,10 +39,11 @@ type MarkdownNode = {
   type: string;
   position?: ReturnType<typeof fromMarkdown>['position'];
   children?: readonly MarkdownNode[];
+  value?: string;
 };
 
 function startsInsideLiteralBlock(reply: string, offset: number): boolean {
-  const htmlBeforeFooter: string[] = [];
+  const htmlBeforeFooter: Array<{ text: string; inContainer: boolean }> = [];
   const pending: Array<{ node: MarkdownNode; inContainer: boolean }> = fromMarkdown(reply).children
     .map((node) => ({ node, inContainer: false })).reverse();
   for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
@@ -53,12 +54,8 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
     if (start === undefined || end === undefined || start >= offset) continue;
     if (type === 'code' && !inContainer && offset < end) return true;
     if (type === 'html') {
-      const html = reply.slice(start, Math.min(offset, end));
-      // A JSX example can close itself even though an HTML parser ignores the slash.
-      const selfClosingTag = /^<[a-z][\w.:-]*(?:\s[^<>]*)?\/>$/i.test(html.trim());
-      // HTML opened in a Markdown container cannot enclose the flush-left footer.
-      // A closing tag inside the container can still close HTML opened before it.
-      if (!selfClosingTag && (!inContainer || html.trimStart().startsWith('</'))) htmlBeforeFooter.push(html);
+      const text = inContainer && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
+      htmlBeforeFooter.push({ text, inContainer });
     }
     if (children) {
       const childInContainer = inContainer || type === 'list' || type === 'blockquote';
@@ -67,13 +64,49 @@ function startsInsideLiteralBlock(reply: string, offset: number): boolean {
       }
     }
   }
-  if (htmlBeforeFooter.length === 0) return false;
+  if (!htmlBeforeFooter.some(({ inContainer }) => !inContainer)) return false;
 
-  // A disclosure can stay open across the blank lines that split Markdown blocks.
-  const prefix = `${htmlBeforeFooter.join('\n')}\n`;
-  const fragment = parseFragment(prefix + CITATION_OPEN + CITATION_CLOSE, { sourceCodeLocationInfo: true });
-  return !fragment.childNodes.some((node) => 'tagName' in node && node.tagName === CITATION_TAG
-    && node.sourceCodeLocation?.startOffset === prefix.length);
+  const prefix = htmlBeforeFooter.map(({ text }) => text + '\n').join('');
+  const containerOffsets = new Uint8Array(prefix.length);
+  let start = 0;
+  for (const { text, inContainer } of htmlBeforeFooter) {
+    if (inContainer) containerOffsets.fill(1, start, start + text.length);
+    start += text.length + 1;
+  }
+
+  const input = prefix + CITATION_OPEN + CITATION_CLOSE;
+  const masked: string[] = [];
+  let copied = 0;
+  let fragment = parseFragment(input, {
+    sourceCodeLocationInfo: true,
+    onParseError(error) {
+      if (error.code !== 'non-void-html-element-start-tag-with-trailing-solidus') return;
+      const tag = /^<([^\s/>]+)/.exec(input.slice(error.startOffset, error.endOffset))?.[1];
+      if (!tag || html.getTagID(tag.toLowerCase()) !== html.TAG_ID.UNKNOWN) return;
+      // JSX components are self-closing. Mask the tag without moving the source offsets.
+      masked.push(input.slice(copied, error.startOffset), ' '.repeat(error.endOffset - error.startOffset));
+      copied = error.endOffset;
+    },
+  });
+  if (masked.length > 0) {
+    masked.push(input.slice(copied));
+    fragment = parseFragment(masked.join(''), { sourceCodeLocationInfo: true });
+  }
+
+  // Keep nested pairs so an inner closing tag cannot close the outer disclosure.
+  const nodes = [...fragment.childNodes];
+  for (let node = nodes.pop(); node !== undefined; node = nodes.pop()) {
+    if (!('tagName' in node)) continue;
+    if (node.tagName === CITATION_TAG && node.sourceCodeLocation?.startOffset === prefix.length) {
+      for (let parent = node.parentNode; parent && 'tagName' in parent; parent = parent.parentNode) {
+        const opening = parent.sourceCodeLocation?.startTag?.startOffset;
+        if (opening !== undefined && containerOffsets[opening] === 0) return true;
+      }
+      return false;
+    }
+    for (const child of node.childNodes) nodes.push(child);
+  }
+  return true;
 }
 
 export function hasMemoryCitationTail(reply: string): boolean {

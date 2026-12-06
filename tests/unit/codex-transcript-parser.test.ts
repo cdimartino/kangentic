@@ -258,15 +258,60 @@ describe('parseCodexTranscript', () => {
     ['a paragraph with an inline disclosure close', '<details>\n<summary>Review context</summary>\n\nThe head changed.</details>'],
     ['a list item with an inline disclosure close', '<details>\n\n- Review complete.</details>'],
     ['an inline JSX example', 'Use the <StatusBadge /> component.'],
+    ['a standalone JSX tag on the preceding line', '<StatusBadge />'],
+    ['a JSX tag with a quoted angle bracket', 'Use the <StatusBadge label="A > B" /> component.'],
+    ['a list HTML block that closes an outer disclosure', '<details>\n\n- <div>\n  </details>'],
   ])('forwards the real verdict without the footer after %s', async (_shape, prefix) => {
     const verdict = 'Verdict: Reverify';
-    const body = `${prefix}\n\n${verdict}`;
+    const separator = prefix === '<StatusBadge />' ? '\n' : '\n\n';
+    const body = `${prefix}${separator}${verdict}`;
     const terminal = `${body}\n${citationFooter}`;
     tmpFile = writeFixture([assistantMessage(terminal, 'final_answer')]);
     const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
     expect(reply?.text).toBe(body);
     expect(matchFinalLine(verdict, terminal).met).toBe(true);
     expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, terminal));
+  });
+
+  it.each([
+    ['a list item', '- Example: <details>Inner</details>', 'Verdict: Reverify'],
+    ['a block quote', '> Example: <details>Inner</details>', 'Needs owner: approve wording?'],
+  ])('preserves a citation example in a disclosure with a nested disclosure in %s', async (_shape, nested, line) => {
+    const text = `<details>\n\n${nested}\n\n${line}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(text)]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(text);
+    expect(matchFinalLine(line, text).met).toBe(false);
+    expect(matchFinalLine(line, reply)).toEqual(matchFinalLine(line, text));
+  });
+
+  it('strips duplicate footers in adjacent Codex records', async () => {
+    const verdict = 'Verdict: Reverify';
+    const answer = `${verdict}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(answer), assistantMessage(citationFooter)]);
+    const entries = await parseCodexTranscript(SESSION_ID, tmpFile);
+    const reply = finalAgentReply(entries);
+    expect(reply).toMatchObject({ text: verdict, uuid: entries[1].uuid });
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, `${answer}\n\n${citationFooter}`));
+  });
+
+  it('preserves a literal footer in an earlier record when the last record is footer-only', async () => {
+    const verdict = 'Verdict: Reverify';
+    const example = `~~~text\n${verdict}\n${citationFooter}`;
+    tmpFile = writeFixture([assistantMessage(example), assistantMessage(citationFooter)]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe(example);
+    expect(matchFinalLine(verdict, reply)).toEqual(matchFinalLine(verdict, example));
+  });
+
+  it('keeps the display text of earlier records before a stray closing tag', async () => {
+    tmpFile = writeFixture([
+      assistantMessage('Review summary.'),
+      assistantMessage('    ## Notes'),
+      assistantMessage('</oai-mem-citation>'),
+    ]);
+    const reply = finalAgentReply(await parseCodexTranscript(SESSION_ID, tmpFile));
+    expect(reply?.text).toBe('Review summary.\n\n## Notes\n\n</oai-mem-citation>');
   });
 
   it('keeps an indented malformed opener from becoming a valid citation on replay', async () => {
