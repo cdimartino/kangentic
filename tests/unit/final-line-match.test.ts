@@ -163,6 +163,19 @@ describe('terminal Codex memory citations', () => {
     expect(matchFinalLine(verdict, reply).met).toBe(true);
   });
 
+  it.each([
+    ['list', `- Work complete.\n${verdict}`, ''],
+    ['blockquote', `> Work complete.\n${verdict}`, ''],
+    ['verdict bullet', `- ${verdict}`, ''],
+    ['list with one-space lazy continuation', `- Work complete.\n${verdict}`, ' '],
+  ])('removes a footer immediately after a %s', (_shape, body, indent) => {
+    const reply = `${body}\n${footer.replace(/^/gm, indent)}`;
+    expect(stripMemoryCitationFooter(reply)).toBe(body);
+    const match = matchFinalLine(verdict, reply);
+    expect(match.met).toBe(true);
+    expect(match).toEqual(matchFinalLine(verdict, body));
+  });
+
   it('removes a footer after a closed code fence and the real verdict', () => {
     expect(finalMatchLine(`~~~xml\nExample\n~~~~\n${verdict}\n${footer}`)).toBe(verdict);
   });
