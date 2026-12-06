@@ -127,6 +127,15 @@ const mockSpawnAgent = vi.fn(async () => {});
 // summary keeps it quiet instead of logging a TypeError per test.
 const mockCreateTransitionEngine = vi.fn(() => ({ executeTransition: vi.fn(async () => ({ failures: [] })) }));
 
+// The move's message for the agent it starts: the hold is the held-messages
+// store's own, so it is replaced here and the test reads where it is called.
+const mockHoldMessageForStart = vi.fn();
+const mockMessageRidesStart = vi.fn(() => true);
+vi.mock('../../src/main/ipc/helpers/move-message-for-start', () => ({
+  holdMessageForStart: (...args: unknown[]) => mockHoldMessageForStart(...args),
+  messageRidesStart: (...args: unknown[]) => mockMessageRidesStart(...args),
+}));
+
 vi.mock('../../src/main/ipc/helpers/index', () => ({
   getProjectRepos: (...args: unknown[]) => mockGetProjectRepos(...args),
   ensureTaskWorktree: (...args: unknown[]) => mockEnsureTaskWorktree(...args),
@@ -551,6 +560,75 @@ describe('handleTaskMove hands the move\'s message flag to spawnAgent', () => {
     await moveIntoSpawn({ carriesMessage: false, moveReason: 'On to Testing' });
 
     expect(mockSpawnAgent).toHaveBeenCalledWith(expect.objectContaining({ moveCarriesMessage: false }));
+  });
+});
+
+/**
+ * `messageForStart`: a move that starts or resumes an agent holds its message
+ * just before `spawnAgent`, which claims held messages into the agent's opening
+ * message. Held any earlier, the hold would hand it to the source agent while it
+ * still runs; held after, the start has already claimed what was held.
+ *
+ * Red-green: drop the hold from task-move.ts's Phase 3 and the first test fails;
+ * move it after `spawnAgent` and the ordering assertion fails.
+ */
+describe('handleTaskMove holds the move\'s message for the agent it starts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    hoisted.activeRecord = null;
+    mockIsShuttingDown.value = false;
+    mockEnsureTaskWorktree.mockResolvedValue(null);
+    mockEnsureTaskBranchCheckout.mockResolvedValue(undefined);
+    mockSpawnAgent.mockResolvedValue(undefined);
+    mockPrepareInjectionPlan.mockReturnValue(null);
+    mockResolveTargetAgent.mockReturnValue({ agent: 'claude', isHandoff: false });
+    mockMessageRidesStart.mockReturnValue(true);
+  });
+
+  async function moveIntoSpawn(options?: Parameters<typeof handleTaskMove>[5]) {
+    const fromLane = makeSwimlane('lane-from');
+    const toLane = makeSwimlane(EXEC_LANE_ID, { effort_override: 'xhigh' });
+    const swimlaneRepo = {
+      getById: vi.fn((id: string) => (id === 'lane-from' ? fromLane : id === EXEC_LANE_ID ? toLane : null)),
+      list: vi.fn(() => [fromLane, toLane]),
+    };
+    setActiveRecord({ applied_effort: 'low' });
+    mockPrepareInjectionPlan.mockReturnValue({ sequence: [], verifier: null, restartReason: 'effort' });
+    const context = makeContext(makeTaskRepo('lane-from', EXEC_LANE_ID), swimlaneRepo);
+    await handleTaskMove(
+      context as never,
+      { taskId: TASK_ID, targetSwimlaneId: EXEC_LANE_ID, targetPosition: 0 },
+      'agent',
+      'proj-test',
+      '/mock/project',
+      options,
+    );
+    expect(mockSpawnAgent).toHaveBeenCalledTimes(1);
+  }
+
+  it('holds it for the task just before the spawn claims what is held', async () => {
+    const onHeld = vi.fn();
+    await moveIntoSpawn({ carriesMessage: true, messageForStart: { text: 'Fix the Must fix items.', onHeld } });
+
+    expect(mockHoldMessageForStart).toHaveBeenCalledWith(
+      expect.anything(),
+      { projectId: 'proj-test', taskId: TASK_ID, message: 'Fix the Must fix items.', onHeld },
+    );
+    expect(mockHoldMessageForStart.mock.invocationCallOrder[0]).toBeLessThan(mockSpawnAgent.mock.invocationCallOrder[0]);
+  });
+
+  it('asks whether this start carries it, and holds nothing when it does not', async () => {
+    mockMessageRidesStart.mockReturnValue(false);
+    await moveIntoSpawn({ carriesMessage: true, messageForStart: { text: 'Fix the Must fix items.', onHeld: vi.fn() } });
+
+    expect(mockMessageRidesStart).toHaveBeenCalledWith({ suppressAutoCommand: false, liftsIdlePause: false });
+    expect(mockHoldMessageForStart).not.toHaveBeenCalled();
+  });
+
+  it('holds nothing for a move with no message', async () => {
+    await moveIntoSpawn({ moveReason: 'On to Testing' });
+
+    expect(mockHoldMessageForStart).not.toHaveBeenCalled();
   });
 });
 

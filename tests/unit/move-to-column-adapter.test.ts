@@ -5,11 +5,11 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { moveToColumnAdapter } from '../../src/main/automations/adapters/move-to-column';
-import { moveMessagePendingDetail } from '../../src/main/automations/turn-end/move-message-outcome';
+import { moveMessageInOpeningDetail, moveMessagePendingDetail } from '../../src/main/automations/turn-end/move-message-outcome';
 import type { AutomationContext } from '../../src/main/automations/shared/automation-adapter';
 
 function makeContext(): { context: AutomationContext; moveTask: ReturnType<typeof vi.fn> } {
-  const moveTask = vi.fn(async () => ({ columnName: 'Testing' }));
+  const moveTask = vi.fn(async (): Promise<{ columnName: string; messageInOpening?: boolean }> => ({ columnName: 'Testing' }));
   const context = {
     moveTask,
     runId: 'run-adapter-1',
@@ -33,6 +33,16 @@ describe('moveToColumnAdapter.execute', () => {
       runId: 'run-adapter-1',
     });
     expect(result.detail).toBe(moveMessagePendingDetail('Testing'));
+  });
+
+  it('reports the message in the opening when the move started the agent there', async () => {
+    const { context, moveTask } = makeContext();
+    moveTask.mockResolvedValueOnce({ columnName: 'Testing', messageInOpening: true });
+
+    const result = await moveToColumnAdapter.execute({ targetColumn: 'Testing', message: 'Please test it.' }, context);
+
+    // No delivery follows to rewrite this detail, so it must not say the message waits.
+    expect(result.detail).toBe(moveMessageInOpeningDetail('Testing'));
   });
 
   it('reports a plain move when there is no message', async () => {
