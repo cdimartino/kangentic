@@ -76,8 +76,10 @@ export const runScriptAdapter: AutomationAdapter = {
         const perEntryBudget = process.platform === 'linux'
           ? POSIX_SCRIPT_ARGUMENT_BYTES - Buffer.byteLength(SCRIPT_REPLY_VARIABLE) - 2 : Infinity;
         if (replyBytes > perEntryBudget || posixScriptInvocationBytes(invocation) > argumentLimit) {
-          const minimum = context.fitScript ? invocationOf(context.fitScript(() => false)) : invocation;
-          const replyBudget = Math.min(perEntryBudget, argumentLimit + replyBytes - posixScriptInvocationBytes(minimum));
+          const available = argumentLimit + replyBytes;
+          const reservedInvocation = context.fitScript && !scriptInvocationFits(invocation, available)
+            ? invocationOf(context.fitScript(() => false)) : invocation;
+          const replyBudget = Math.min(perEntryBudget, available - posixScriptInvocationBytes(reservedInvocation));
           const value = clipScriptReply(reply, replyBudget);
           env[SCRIPT_REPLY_VARIABLE] = value;
           argumentLimit += replyBytes - Buffer.byteLength(value);

@@ -129,8 +129,9 @@ function startsInsideLiteralHtml(reply: string, offset: number, nodes: readonly 
     if (start === undefined || end === undefined || start >= offset) continue;
     if (type === 'html') {
       const text = scope !== root && end <= offset ? node.value ?? '' : reply.slice(start, Math.min(offset, end));
-      const openingTag = inline ? /^<([a-z][\w-]*)\b/i.exec(text)?.[1] : undefined;
-      if (!openingTag || html.getTagID(openingTag.toLowerCase()) !== html.TAG_ID.UNKNOWN) scope.push(text);
+      // A bare prose placeholder has no attributes or custom-element hyphen.
+      const placeholder = inline ? /^<([a-z][\w]*)\s*>$/i.exec(text)?.[1] : undefined;
+      if (!placeholder || html.getTagID(placeholder.toLowerCase()) !== html.TAG_ID.UNKNOWN) scope.push(text);
     } else if (type === 'table') {
       // The renderer treats a Markdown table as its own HTML scope.
       scope.push('<table></table>');

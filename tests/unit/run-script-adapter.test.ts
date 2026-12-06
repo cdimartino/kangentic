@@ -163,6 +163,19 @@ describe('run_script', () => {
     expect(result.detail).toBe('exit 0');
   });
 
+  it.runIf(process.platform === 'darwin')('keeps four full inline replies by shortening the environment on macOS', async () => {
+    const agentReply = '€'.repeat(73_000) + '\nVerdict: Reverify';
+    const assertions = [1, 2, 3, 4].map((code) => (
+      `case "{{agentReply}}" in *"Verdict: Reverify") ;; *) exit ${code};; esac`
+    ));
+    assertions.push('case "$KANGENTIC_AGENT_REPLY" in *" chars]") ;; *) exit 5;; esac');
+    const result = await runScriptAdapter.execute(
+      { script: assertions.join('\n') },
+      makeContext({ templateVars: { agentReply } }),
+    );
+    expect(result.detail).toBe('exit 0');
+  });
+
   it('resolves as soon as a fast script exits, not when its budget expires', async () => {
     const startedAt = Date.now();
     // A 1-minute budget. Under the PTY implementation this returned after 60

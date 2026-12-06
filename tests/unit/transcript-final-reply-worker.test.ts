@@ -172,6 +172,15 @@ describe('transcript.finalReply', () => {
       separation: '\n\n', indent: 0, preserveFooter: true,
     },
     {
+      name: 'a display-warmed custom element with a nested pair inside a list', displayFirst: true,
+      answer: [
+        '<review-example mode="routing">',
+        '- <review-example mode="inline">nested sample</review-example>',
+        verdict,
+      ].join('\n\n'),
+      separation: '\n\n', indent: 0, preserveFooter: true,
+    },
+    {
       name: 'reply-only indentation absent from the display payload', displayFirst: true,
       answer: verdict, separation: '\n\n', indent: 0, leading: ' '.repeat(1_000_000),
     },

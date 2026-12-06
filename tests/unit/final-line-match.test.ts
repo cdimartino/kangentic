@@ -243,6 +243,17 @@ describe('terminal Codex memory citations', () => {
     expect(stripMemoryCitationFooter([body, footer].join('\n'))).toBe(body);
   });
 
+  it('does not close an outer custom element from a nested pair in a list', () => {
+    const reply = [
+      '<review-example mode="routing">',
+      '- <review-example mode="inline">nested sample</review-example>',
+      verdict,
+      footer,
+    ].join('\n\n');
+    expect(stripMemoryCitationFooter(reply)).toBe(reply);
+    expect(matchFinalLine(verdict, reply).met).toBe(false);
+  });
+
   it('removes a repeated terminal footer in one pass', () => {
     const cleaned = stripMemoryCitationFooter(`${verdict}\n${footer}\n\n${footer}`);
     expect(cleaned).toBe(verdict);
