@@ -28,6 +28,14 @@ export function moveMessagePendingDetail(columnName: string): string {
   return `Moved to ${columnName}; its message waits for the agent there.`;
 }
 
+/**
+ * The run's detail when the move started or resumed the agent there and the
+ * message rode its opening message, after the column's own.
+ */
+export function moveMessageInOpeningDetail(columnName: string): string {
+  return `Moved to ${columnName}; its message goes in the opening message of the agent starting there.`;
+}
+
 /** The run's detail once the message's fate is known. */
 export function moveMessageOutcomeDetail(columnName: string, outcome: MoveMessageOutcome): string {
   switch (outcome.kind) {

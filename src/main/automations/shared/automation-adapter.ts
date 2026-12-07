@@ -122,8 +122,12 @@ export interface AutomationContext {
    * run log shows when the move cannot be made. `runId` is the row's run, whose
    * detail the message's delivery rewrites once that message lands, is held,
    * or is not delivered.
+   *
+   * `messageInOpening` is true when the move started or resumed the agent there
+   * and the message went into that agent's opening message, after the column's
+   * own, so no delivery follows to rewrite the run's detail.
    */
-  moveTask?(input: { column: string | null; message: string | null; reason: string; runId: string }): Promise<{ columnName: string }>;
+  moveTask?(input: { column: string | null; message: string | null; reason: string; runId: string }): Promise<{ columnName: string; messageInOpening?: boolean }>;
   /** The move's signal, combined with this run's own timeout. */
   signal: AbortSignal;
   /** The `automation_runs` row id. The webhook sends it as its idempotency key. */

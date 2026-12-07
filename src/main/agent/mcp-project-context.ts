@@ -316,14 +316,17 @@ export function buildCommandContextForProject(
           ? Promise.resolve(true)
           : turnStartedByOwner(ipcContext.sessionManager, callerSessionId);
       }
+      // A move that starts the agent where the task lands puts the message in
+      // that agent's opening message (`messageForStart`); no delivery follows.
+      let messageInOpening = false;
       const moveOptions = {
         ...(options?.moverIsTaskAgent ? { moverIsTaskAgent: true } : {}),
         ...(options?.moverSessionId ? { moverSessionId: options.moverSessionId } : {}),
-        ...(message ? { carriesMessage: true } : {}),
+        ...(message ? { carriesMessage: true, messageForStart: { text: message, onHeld: () => { messageInOpening = true; } } } : {}),
         ownerRequested,
       };
       await handleTaskMove(ipcContext, input, 'agent', projectId, projectPath, moveOptions);
-      if (!message) return;
+      if (!message || messageInOpening) return;
       // Only once the task really landed: a refused or superseded move has
       // nobody in the destination to hand the message to.
       const landed = getProjectRepos(ipcContext, projectId).tasks.getById(input.taskId);

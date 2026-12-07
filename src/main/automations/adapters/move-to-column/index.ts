@@ -3,7 +3,7 @@ import type { AutomationConfig } from '../../../../shared/types';
 import { describeAutomation } from '../../../../shared/automation-describe';
 import { englishI18n } from '../../../../shared/i18n/english';
 import type { AutomationAdapter } from '../../shared/automation-adapter';
-import { moveMessagePendingDetail } from '../../turn-end/move-message-outcome';
+import { moveMessageInOpeningDetail, moveMessagePendingDetail } from '../../turn-end/move-message-outcome';
 
 /**
  * Move to column: move the task when its agent finishes a turn, with a message
@@ -38,9 +38,11 @@ export const moveToColumnAdapter: AutomationAdapter = {
     // Read where the workflow step check reads it too, so the two resolve one target.
     const column = automationMoveTargetName(moveToColumnAdapter.id, config);
     const message = typeof config.message === 'string' && config.message.trim() ? config.message : null;
-    const { columnName } = await context.moveTask({ column, message, reason: context.automationName ?? 'Move to column', runId: context.runId });
-    // The message goes once the agent there ends its turn, after this run has
+    const { columnName, messageInOpening } = await context.moveTask({ column, message, reason: context.automationName ?? 'Move to column', runId: context.runId });
+    if (!message) return { detail: `Moved to ${columnName}.` };
+    // A move that started the agent there put the message in its opening.
+    // Otherwise it goes once the agent there ends its turn, after this run has
     // finished, and its delivery rewrites this detail with what became of it.
-    return { detail: message ? moveMessagePendingDetail(columnName) : `Moved to ${columnName}.` };
+    return { detail: messageInOpening ? moveMessageInOpeningDetail(columnName) : moveMessagePendingDetail(columnName) };
   },
 };

@@ -551,7 +551,7 @@ describe('buildCommandContextForProject - onTaskMove', () => {
 
       expect(handleTaskMove).toHaveBeenCalledWith(
         expect.anything(), MOVE_INPUT, 'agent', DEFAULT_ID, '/repos/myboard',
-        { carriesMessage: true, ownerRequested: expect.any(Promise) },
+        { carriesMessage: true, messageForStart: expect.objectContaining({ onHeld: expect.any(Function) }), ownerRequested: expect.any(Promise) },
       );
       expect(deliverMessageAfterMoveSpy).toHaveBeenCalledWith(
         expect.anything(), DEFAULT_ID, MOVE_INPUT.taskId, 'Code Review', 'Address the findings.',
@@ -567,7 +567,7 @@ describe('buildCommandContextForProject - onTaskMove', () => {
 
       expect(handleTaskMove).toHaveBeenCalledWith(
         expect.anything(), MOVE_INPUT, 'agent', DEFAULT_ID, '/repos/myboard',
-        { moverIsTaskAgent: true, moverSessionId: 'session-own', carriesMessage: true, ownerRequested: expect.any(Promise) },
+        { moverIsTaskAgent: true, moverSessionId: 'session-own', carriesMessage: true, messageForStart: expect.objectContaining({ onHeld: expect.any(Function) }), ownerRequested: expect.any(Promise) },
       );
     });
 
@@ -593,6 +593,19 @@ describe('buildCommandContextForProject - onTaskMove', () => {
       );
     });
 
+    it('delivers nothing after the move when the move held the message for the agent it started', async () => {
+      vi.mocked(handleTaskMove).mockImplementationOnce(async (...args: Parameters<typeof handleTaskMove>) => {
+        const options = args[5];
+        options.messageForStart?.onHeld();
+      });
+
+      await contextForMove().onTaskMove(MOVE_INPUT, { message: 'Address the findings.' });
+
+      // The started agent's opening message carries it; a second copy would be
+      // pasted once that agent's first turn ended.
+      expect(deliverMessageAfterMoveSpy).not.toHaveBeenCalled();
+    });
+
     it('delivers nothing when the move did not land the task in its target column', async () => {
       landedTaskState.swimlaneId = 'lane-elsewhere';
 
@@ -601,7 +614,7 @@ describe('buildCommandContextForProject - onTaskMove', () => {
       // The move still told its recap about the message it was asked to carry.
       expect(handleTaskMove).toHaveBeenCalledWith(
         expect.anything(), MOVE_INPUT, 'agent', DEFAULT_ID, '/repos/myboard',
-        { carriesMessage: true, ownerRequested: expect.any(Promise) },
+        { carriesMessage: true, messageForStart: expect.objectContaining({ onHeld: expect.any(Function) }), ownerRequested: expect.any(Promise) },
       );
       expect(deliverMessageAfterMoveSpy).not.toHaveBeenCalled();
     });
